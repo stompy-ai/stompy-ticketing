@@ -314,7 +314,7 @@ stompy-ticketing/
     models.py            # Pydantic request/response models
     service.py           # TicketService + state machine logic
     schema.py            # DDL SQL functions with {schema} placeholders
-    mcp_tools.py         # 4 MCP tool definitions
+    mcp_tools.py         # MCP registrations (5 tools, including ticket_read)
     api_routes.py        # FastAPI REST router (10 endpoints)
     migrations.py        # Migration definitions (IDs 26-30)
     plugin.py            # register_plugin() entry point
