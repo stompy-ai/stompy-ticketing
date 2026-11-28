@@ -1,14 +1,14 @@
 # stompy-ticketing
 
-**Python 3.10+** | **78 tests** | **MIT License** | **v0.1.0**
+**Python 3.10+** | **MIT License**
 
-Native ticketing plugin for [Stompy](https://stompy.ai) -- replaces 33 Linear tools with 4 MCP tools (84% context reduction).
+Native ticketing plugin for [Stompy](https://stompy.ai), with five MCP tools for reading and managing tickets.
 
 ---
 
 ## What is Stompy?
 
-[Stompy](https://stompy.ai) is a persistent memory system for Claude Code and other AI agents. It gives LLMs durable, project-scoped memory via MCP (Model Context Protocol), backed by PostgreSQL with full-text search, multi-tenant schemas, and a REST API.
+[Stompy](https://stompy.ai) is a persistent memory system for Claude Code and other AI agents. It gives LLMs durable, project-scoped memory through MCP (Model Context Protocol), REST API and CLI, backed by PostgreSQL with full-text search and multi-tenant schemas.
 
 Stompy is open source: [github.com/banton/dementia-production](https://github.com/banton/dementia-production)
 
@@ -22,22 +22,21 @@ External ticketing tools like Linear expose 30+ MCP tools to the LLM context. Ea
 
 ### The Solution
 
-stompy-ticketing provides a complete ticketing system in 4 MCP tools (~800 tokens). Tickets live inside Stompy's existing database alongside your project memory, eliminating round-trips to external services. State machines enforce valid transitions. Full-text search uses PostgreSQL tsvector for relevance-ranked results.
+stompy-ticketing provides five MCP tools. Read-only ticket access has its own tool and explicit annotations, so clients can recognize reads separately from ticket management. Tickets live inside Stompy's existing database alongside your project memory. State machines enforce valid transitions. Full-text search uses PostgreSQL tsvector for relevance-ranked results.
 
 | Metric | Linear MCP | stompy-ticketing |
 |--------|-----------|-----------------|
-| MCP tools | ~33 | 4 |
-| Schema tokens | ~5,000 | ~800 |
+| MCP tools | ~33 | 5 |
 | External API calls | Per operation | None (local DB) |
-| Context per operation | ~200 tokens | ~60 tokens |
 
 ## Features
 
-### 4 MCP Tools
+### 5 MCP Tools
 
 | Tool | Purpose |
 |------|---------|
 | `ticket` | Create, read, update, move, list, close tickets |
+| `ticket_read` | Read-only get/list/list_tags, sharing the existing handlers |
 | `ticket_board` | Kanban or summary dashboard view |
 | `ticket_search` | Full-text search with BM25 ranking |
 | `ticket_link` | Manage relationships between tickets |
@@ -91,7 +90,7 @@ result = register_plugin(
 #   "schema_sql_func": callable(schema) -> DDL SQL for new projects
 ```
 
-The plugin registers 4 MCP tools, mounts 10 REST endpoints, and returns migration definitions for the schema patcher. One call, fully wired.
+The plugin registers five MCP tools and mounts its REST endpoints. `ticket_read`, `ticket_board` and `ticket_search` declare read-only annotations; `ticket` and `ticket_link` declare reversible-write annotations. Existing read actions on `ticket` remain compatible. Hosts can pass their shared `read_only_annotations` and `write_annotations` objects to `register_plugin`.
 
 ## State Machines
 

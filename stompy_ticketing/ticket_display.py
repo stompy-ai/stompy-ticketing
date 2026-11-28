@@ -1,0 +1,30 @@
+"""Ticket display IDs and presentation, shared without changing stored metadata."""
+
+from typing import Any
+
+from stompy_ticketing.refs import format_display_id
+from stompy_ticketing.ticket_answers import present_ticket_fields
+
+
+def _decorate_display_ids(obj: Any, prefix, *, present: bool = True) -> Any:
+    """Recursively add display_id to anything that looks like a ticket dict.
+
+    Runs BEFORE the host's stamper (STOMPY-1929) so a card already carries the
+    display_id its address is built from.
+    """
+    if isinstance(obj, dict):
+        if present:
+            present_ticket_fields(obj)
+        if (
+            prefix
+            and isinstance(obj.get("id"), int)
+            and "title" in obj
+            and "status" in obj
+        ):
+            obj.setdefault("display_id", format_display_id(prefix, obj["id"]))
+        for key, value in obj.items():
+            _decorate_display_ids(value, prefix, present=present and key != "metadata")
+    elif isinstance(obj, list):
+        for v in obj:
+            _decorate_display_ids(v, prefix, present=present)
+    return obj

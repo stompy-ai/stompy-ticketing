@@ -152,8 +152,10 @@ async def test_new_reader_uses_the_same_read_handlers_and_shape(
         arguments["ticket_id"] = 9
     if action == "list":
         arguments.update(limit=7, offset=2, tags=["3938"], grep="3938*")
-    legacy = await body(registered, "ticket")(**arguments)
-    read = await body(registered, "ticket_read")(**arguments)
+    # Exercise SDK argument normalization (including list-form TagsArg) on
+    # both doors into the shared handler, rather than bypassing it here.
+    legacy = await registered.mcp._tool_manager.call_tool("ticket", arguments)
+    read = await registered.mcp._tool_manager.call_tool("ticket_read", arguments)
     assert read == legacy
     parsed = parse_tool_response(read)
     assert not parsed.get("error"), parsed
