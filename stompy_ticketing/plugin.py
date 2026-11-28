@@ -31,11 +31,13 @@ def register_plugin(
     stamp_urls_func: Optional[Callable] = None,
     lease_board_func: Optional[Callable] = None,
     lease_event_func: Optional[Callable] = None,
+    read_only_annotations: Optional[Any] = None,
+    write_annotations: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """One-call plugin registration.
 
     Wires up:
-    1. MCP tools (4 tools) on the mcp_instance
+    1. MCP tools (5 tools) on the mcp_instance
     2. REST API routes on the api_router
     3. Returns migration definitions for the schema patcher
 
@@ -74,8 +76,10 @@ def register_plugin(
         actor_func=actor_func,
         display_actors_func=display_actors_func,
         stamp_urls_func=stamp_urls_func,
+        read_only_annotations=read_only_annotations,
+        write_annotations=write_annotations,
     )
-    logger.info("stompy_ticketing: MCP tools registered (4 tools)")
+    logger.info("stompy_ticketing: MCP tools registered (5 tools)")
 
     # 2. Configure and include REST API routes
     configure_routes(

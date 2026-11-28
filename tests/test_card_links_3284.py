@@ -179,7 +179,7 @@ class TestDoorsShipCompactLinks:
         rows, link_rows = small_fixture()
         registered = {}
         mcp = MagicMock()
-        mcp.tool = lambda: (lambda f: registered.setdefault(f.__name__, f))
+        mcp.tool = lambda **kwargs: (lambda f: registered.setdefault(f.__name__, f))
 
         @contextmanager
         def db_ctx(project=None, require_write=True):

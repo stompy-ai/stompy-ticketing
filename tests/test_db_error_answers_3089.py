@@ -64,7 +64,7 @@ def _tools(make_exc):
     registered = {}
     mcp = MagicMock()
 
-    def tool():
+    def tool(**kwargs):
         def deco(fn):
             registered[fn.__name__] = fn
             return fn

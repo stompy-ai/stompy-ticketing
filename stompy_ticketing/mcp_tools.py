@@ -1,7 +1,8 @@
 """MCP tool definitions for stompy-ticketing.
 
-Provides 4 tools that replace ~33 Linear tools (~800 tokens vs ~5000):
+Provides five tools, separating read-only access from ticket mutations:
 - ticket: Primary CRUD + transitions
+- ticket_read: Read-only get/list/list_tags using the same handlers
 - ticket_link: Relationship management
 - ticket_board: Dashboard view
 - ticket_search: Full-text search
@@ -22,9 +23,12 @@ from stompy_ticketing.errors import mcp_error, not_found_error, recoverable_erro
 from stompy_ticketing.leases import LeaseRefused
 from stompy_ticketing.archival import ArchiveRefused
 from stompy_ticketing.archive_actions import archive_action
-from stompy_ticketing.refs import TicketRefError, coerce_ticket_ref, format_display_id
+from stompy_ticketing.refs import TicketRefError, coerce_ticket_ref
 from stompy_ticketing.ticket_projection import get_view, status_change as _status_change
-from stompy_ticketing.ticket_answers import present_answer, present_ticket_fields
+from stompy_ticketing.ticket_answers import present_answer
+from stompy_ticketing.ticket_display import _decorate_display_ids
+from stompy_ticketing.read_tools import register_ticket_read
+from stompy_ticketing.tool_annotations import READ_ONLY as _DEFAULT_READ_ONLY, WRITE as _DEFAULT_WRITE
 from stompy_ticketing.safe_regex import compile_search_regex
 from stompy_ticketing.response_encoding import _omit_empty, toon_encode as _toon_encode
 
@@ -93,25 +97,6 @@ def _stamp_urls(data: Any) -> Any:
         return data
 
 
-def _decorate_display_ids(obj: Any, prefix, *, present: bool = True) -> Any:
-    """Recursively add display_id to anything that looks like a ticket dict.
-
-    Runs BEFORE the host's stamper (STOMPY-1929) so a card already carries the
-    display_id its address is built from.
-    """
-    if isinstance(obj, dict):
-        if present:
-            present_ticket_fields(obj)
-        if prefix and isinstance(obj.get("id"), int) and "title" in obj and "status" in obj:
-            obj.setdefault("display_id", format_display_id(prefix, obj["id"]))
-        for key, value in obj.items():
-            _decorate_display_ids(value, prefix, present=present and key != "metadata")
-    elif isinstance(obj, list):
-        for v in obj:
-            _decorate_display_ids(v, prefix, present=present)
-    return obj
-
-
 def _safe_json(data: Any) -> str:
     """Serialize data as TOON for token-efficient MCP responses.
 
@@ -175,6 +160,8 @@ def register_ticketing_tools(
     actor_func: Optional[Callable] = None,
     display_actors_func: Optional[Callable] = None,
     stamp_urls_func: Optional[Callable] = None,
+    read_only_annotations: Optional[Any] = None,
+    write_annotations: Optional[Any] = None,
 ) -> None:
     """Register ticketing MCP tools on the given FastMCP instance.
 
@@ -207,6 +194,8 @@ def register_ticketing_tools(
         _stamp_urls_func = stamp_urls_func
 
     service = TicketService()
+    READ_ONLY = _DEFAULT_READ_ONLY if read_only_annotations is None else read_only_annotations
+    WRITE = _DEFAULT_WRITE if write_annotations is None else write_annotations
 
     def _actor() -> Optional[str]:
         """Who is writing (STOMPY-1594) — never raises into a write."""
@@ -268,7 +257,7 @@ def register_ticketing_tools(
         except Exception:  # an unresolvable name is a mismatch, refused below
             return False
 
-    @mcp_instance.tool()
+    @mcp_instance.tool(title="Manage Tickets", annotations=WRITE)
     async def ticket(
         action: Annotated[
             Literal["create", "get", "update", "append", "move", "list", "list_tags", "close", "archive", "batch_archive", "unarchive", "batch_move", "batch_close", "claim", "release", "claim_next"],
@@ -330,7 +319,7 @@ def register_ticketing_tools(
         ttl_minutes: Annotated[int, "Lease duration for claim/claim_next (1..480, default60)"] = 60,
         dry_run: Annotated[bool, "create only: return possible_duplicates, create nothing"] = False,
     ) -> str:
-        """Create, update, move, close, search, and batch-manage tickets. Supports glob filter on titles (grep param). Pass project= on every call.
+        """Manage tickets. Use ticket_read for get/list/list_tags without write approval. Read actions remain compatible here. Pass project= on every call.
 
         Payloads: list returns CARDS (no description body; description_preview instead) — get returns the FULL record (fields='card' for the card plus description_chars); append returns a receipt (card + appended_chars, description_chars); move/close return the status change only.
 
@@ -665,7 +654,9 @@ def register_ticketing_tools(
             if _prefix_token is not None:
                 _unbind_display(_prefix_token)
 
-    @mcp_instance.tool()
+    register_ticket_read(mcp_instance, ticket, READ_ONLY)
+
+    @mcp_instance.tool(title="Manage Ticket Links", annotations=WRITE)
     async def ticket_link(
         action: Annotated[
             Literal["add", "remove", "list"],
@@ -801,7 +792,7 @@ def register_ticketing_tools(
             if _lk_prefix_token is not None:
                 _unbind_display(_lk_prefix_token)
 
-    @mcp_instance.tool()
+    @mcp_instance.tool(title="View Ticket Board", annotations=READ_ONLY)
     async def ticket_board(
         view: Annotated[
             Literal["kanban", "summary", "compact"],
@@ -864,7 +855,7 @@ def register_ticketing_tools(
             if _bd_tok is not None:
                 _unbind_display(_bd_tok)
 
-    @mcp_instance.tool()
+    @mcp_instance.tool(title="Search Tickets", annotations=READ_ONLY)
     async def ticket_search(
         query: Annotated[str, "Search query string"],
         type: Annotated[

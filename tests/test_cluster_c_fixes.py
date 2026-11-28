@@ -36,7 +36,7 @@ def _make_mock_mcp():
     mock = MagicMock()
     registered = {}
 
-    def tool_decorator():
+    def tool_decorator(**kwargs):
         def decorator(func):
             registered[func.__name__] = func
             return func
