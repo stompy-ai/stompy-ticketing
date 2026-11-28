@@ -13,6 +13,21 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST = "tests/test_3938_read_annotations.py"
+# Approved factory-signature edits: every original case is a GREEN control.
+FOREIGN_CONTROLS = (
+    'tests/test_2145_update_that_updates_nothing.py',
+    'tests/test_3912_renamed_ref_project.py',
+    'tests/test_bounded_board_3284.py',
+    'tests/test_card_links_3284.py',
+    'tests/test_cluster_c_fixes.py',
+    'tests/test_db_error_answers_3089.py',
+    'tests/test_mcp_tools.py',
+    'tests/test_not_found_envelope_1879.py',
+    'tests/test_parked_1746.py',
+    'tests/test_prefixed_refs_tools.py',
+    'tests/test_ticket_payloads_1923_1895_1908.py',
+    'tests/test_update_would_replace_2394.py',
+)
 P = "tests.test_3938_read_annotations::"
 CONTROLS = {P + "test_control_legacy_" + name for name in (
     "reader_still_uses_its_read_connection", "mutator_still_requests_write_admission",
@@ -37,7 +52,7 @@ def api(source: str) -> tuple:
 def run(repo: Path, directory: Path, label: str, expected: set[str], universe=None) -> set[str]:
     xml = directory / (label + ".xml")
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", TEST, "-v", "-p", "no:cacheprovider", "--junitxml=" + str(xml)],
+        [sys.executable, "-m", "pytest", TEST, *FOREIGN_CONTROLS, "-v", "-p", "no:cacheprovider", "--junitxml=" + str(xml)],
         cwd=repo, env={**os.environ, "PYTHONPATH": str(repo), "PYTHONDONTWRITEBYTECODE": "1"},
         capture_output=True, text=True, timeout=60,
     )

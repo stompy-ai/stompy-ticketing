@@ -19,7 +19,7 @@ SCHEMAS = {"kuiske_hallinto": "tuike_hallinto", "tuike_hallinto": "tuike_hallint
 def _register():
     registered, seen = {}, {"db_projects": []}
     mcp = MagicMock()
-    mcp.tool = lambda: (lambda f: registered.setdefault(f.__name__, f))
+    mcp.tool = lambda **kwargs: (lambda f: registered.setdefault(f.__name__, f))
 
     @contextmanager
     def db_ctx(project=None, require_write=True):
