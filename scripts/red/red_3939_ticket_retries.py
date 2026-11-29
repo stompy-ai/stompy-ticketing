@@ -64,6 +64,11 @@ def cuts():
          'and target_status in get_all_statuses(current["type"]):', ':',
          {U + "test_control_invalid_transition_or_unknown_status_still_refuses[" + c + "]"
           for c in ("bug-mystery-mystery", "unknown-parked-parked")}),
+        ("retry_ignores_park_argument_refusal", "stompy_ticketing/ticket_transition.py",
+         'if target_status != PARKED or reason is not None or revisit_by is not None:',
+         'if False and (target_status != PARKED or reason is not None or revisit_by is not None):',
+         {U + "test_control_same_status_nonpark_arguments_still_refuse[arguments" + n + "]"
+          for n in ("0", "1")}),
         ("retry_schedules_maintenance", "stompy_ticketing/write_maintenance.py",
          'if getattr(result, "unchanged", None) is not True:',
          'if getattr(result, "unchanged", None) is not True or True:', SAME | TERMINAL | REASON | NATIVE | CLI),

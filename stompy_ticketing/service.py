@@ -813,7 +813,7 @@ class TicketService(ArchiveMixin, BoardMixin):
             ticket_type = current["type"]
             current_status = current["status"]
 
-            retry = unchanged_response(self, cur, schema, current, target_status)
+            retry = unchanged_response(self, cur, schema, current, target_status, reason, revisit_by)
             if retry is not None:
                 return retry
 
