@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-asyncio", "httpx", "mcp>=1.30,<2"]
+dev = ["pytest", "pytest-asyncio", "httpx", "mcp>=1.30,<2", "defusedxml==0.7.1"]
 
 [build-system]
 requires = ["setuptools>=68.0"]
