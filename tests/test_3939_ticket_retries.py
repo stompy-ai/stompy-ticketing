@@ -131,6 +131,15 @@ def test_control_entering_parked_still_requires_reason(move):
     move.maintenance.assert_not_called()
 
 
+@pytest.mark.parametrize("arguments", [{"reason": "not a park"}, {"revisit_by": "2027-01-01"}])
+def test_control_same_status_nonpark_arguments_still_refuse(move, arguments):
+    move.cur.fetchone.return_value = _make_ticket_row(status="backlog")
+    with pytest.raises(InvalidTransitionError):
+        move.service.transition_ticket(move.conn, "demo", 1, "backlog", **arguments)
+    move.conn.commit.assert_not_called()
+    move.maintenance.assert_not_called()
+
+
 def test_control_real_move_still_commits_and_maintains(move):
     move.cur.fetchone.side_effect = [_make_ticket_row(), _make_ticket_row(status="in_progress")]
     result = move.service.transition_ticket(move.conn, "demo", 1, "in_progress")
