@@ -33,6 +33,7 @@ def register_plugin(
     lease_event_func: Optional[Callable] = None,
     read_only_annotations: Optional[Any] = None,
     write_annotations: Optional[Any] = None,
+    search_tickets_func: Optional[Callable] = None,
 ) -> Dict[str, Any]:
     """One-call plugin registration.
 
@@ -54,6 +55,8 @@ def register_plugin(
             writes to invalidate REST response caches. Falls back to no-op.
         stamp_urls_func: Optional function(payload, project) that addresses a
             payload (STOMPY-1929); the host owns the grammar and shape rule.
+        search_tickets_func: Optional synchronous host reader for explicit or
+            implicit project scopes, returning a fully addressed search payload.
 
     Returns:
         Dict with:
@@ -78,6 +81,7 @@ def register_plugin(
         stamp_urls_func=stamp_urls_func,
         read_only_annotations=read_only_annotations,
         write_annotations=write_annotations,
+        search_tickets_func=search_tickets_func,
     )
     logger.info("stompy_ticketing: MCP tools registered (5 tools)")
 

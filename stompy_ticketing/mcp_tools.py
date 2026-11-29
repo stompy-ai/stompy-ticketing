@@ -32,6 +32,10 @@ from stompy_ticketing.read_tools import register_ticket_read
 from stompy_ticketing.tool_annotations import READ_ONLY as _DEFAULT_READ_ONLY, WRITE as _DEFAULT_WRITE
 from stompy_ticketing.safe_regex import compile_search_regex
 from stompy_ticketing.response_encoding import _omit_empty, toon_encode as _toon_encode
+from stompy_ticketing.search_scope import needs_scope_host, shared_search
+from stompy_ticketing.tool_actions import (
+    TICKET_WRITE_ACTIONS, TICKET_READ_ACTIONS, TICKET_LINK_WRITE_ACTIONS, TICKET_LINK_READ_ACTIONS,
+)
 
 from psycopg2 import OperationalError as _OperationalError
 
@@ -131,24 +135,6 @@ def _card_with_size(ticket) -> dict:
 
 
 
-# STOMPY-1432: action classification driving the host's shared-project
-# write-role gate (owner/contributor/admin refuses viewers).
-#
-# BOTH sets are declared, and the acquisitions below test membership of the
-# READ set — so an action that is in NEITHER (a new one someone forgot to
-# classify) acquires as a WRITE and is refused for viewers, rather than
-# silently taking the read path and re-opening the hole this fixes. Kimi's
-# review of #24 caught the original `action in WRITE` spelling, which failed
-# OPEN on exactly that omission. The test suite pins both totality
-# (READ | WRITE covers each tool's Literal) and disjointness.
-TICKET_WRITE_ACTIONS = frozenset(
-    {"create", "update", "append", "move", "close", "archive", "batch_archive", "unarchive", "batch_move", "batch_close", "claim", "release", "claim_next"}
-)
-TICKET_READ_ACTIONS = frozenset({"get", "list", "list_tags"})
-TICKET_LINK_WRITE_ACTIONS = frozenset({"add", "remove"})
-TICKET_LINK_READ_ACTIONS = frozenset({"list"})
-
-
 def register_ticketing_tools(
     mcp_instance: Any,
     get_db_func: Callable,
@@ -163,6 +149,7 @@ def register_ticketing_tools(
     stamp_urls_func: Optional[Callable] = None,
     read_only_annotations: Optional[Any] = None,
     write_annotations: Optional[Any] = None,
+    search_tickets_func: Optional[Callable] = None,
 ) -> None:
     """Register ticketing MCP tools on the given FastMCP instance.
 
@@ -845,15 +832,27 @@ def register_ticketing_tools(
         limit: Annotated[int, "Max results"] = 20,
         include_archived: Annotated[bool, "Include archived tickets"] = False,
         regex: Annotated[str, "Post-filter the RESULT SET by RE2 regex (case-insensitive; no look-around/backreferences) matched against each hit's title and description body. E.g. 'conflict.*false', 'MUST.*deploy'"] = "",
-        project: Annotated[Optional[str], "Project name"] = None,
+        project: Annotated[Optional[str], "Project name; omit or '*' to search every project you can read"] = None,
         fields: Annotated[
             Optional[Literal["card", "full"]],
             "'card' (default) = id/title/type/status/priority/tags/description_preview per hit; 'full' = whole records incl. description",
         ] = None,
+        projects: Annotated[Optional[List[str]], "Explicit project names/addresses (1..20); cannot combine with project"] = None,
+        per_project_limit: Annotated[int, "Per-project result cap (1..100)"] = 20,
+        project_offset: Annotated[int, "Project-page offset for implicit all-project searches"] = 0,
     ) -> str:
-        """Full-text search (BM25) over tickets. Returns CARDS (no description body, a bounded description_preview) — ticket(action='get') has the full record; fields='full' for bodies. Excludes archived by default. regex narrows the result set by title/body match."""
+        """Full-text search (BM25) over tickets. Omit project to search every project you can read in bounded project pages; projects=[...] selects explicit scopes. The host applies per-project and total caps, and names skipped projects with their refusal. CARDS by default; fields='full' includes bodies. Archived tickets are excluded by default. regex narrows the result set by title/body match."""
         _sr_tok = None
         try:
+            if search_tickets_func is not None:
+                return shared_search(
+                    search_tickets_func, query=query, project=project, projects=projects,
+                    type_filter=type, status_filter=status, limit=limit,
+                    per_project_limit=per_project_limit, project_offset=project_offset,
+                    include_archived=include_archived, regex=regex, fields=fields,
+                )
+            if needs_scope_host(project, projects, per_project_limit, project_offset):
+                return mcp_error("SEARCH_FAILED", "This host does not support multi-project search yet; specify one project.")
             project_name = get_project_func(project)
             project_check = check_project_func(project_name)
             if project_check:
