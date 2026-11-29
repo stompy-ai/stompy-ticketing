@@ -6,6 +6,16 @@ from stompy_ticketing.leases import live_claim_fields
 from stompy_ticketing.models import TicketResponse
 
 
+def card_with_size(ticket) -> dict:
+    """The card projection plus the length of the body it leaves out
+    (STOMPY-3721): enough to orient and to confirm a write, never the body."""
+    from stompy_ticketing.service import TicketService
+
+    card = TicketService.to_card(ticket).model_dump()
+    card["description_chars"] = len(ticket.description or "")
+    return card
+
+
 def _json(value):
     if value:
         try:

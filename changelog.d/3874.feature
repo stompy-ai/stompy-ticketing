@@ -1,0 +1,1 @@
+Ticket lists can request explicit groups of projects through a supporting host, preserving each project's counts and any refusals. Hosts without aggregate-list support refuse these requests rather than reading the session project.

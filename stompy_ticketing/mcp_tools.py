@@ -24,7 +24,7 @@ from stompy_ticketing.leases import LeaseRefused
 from stompy_ticketing.archival import ArchiveRefused
 from stompy_ticketing.archive_actions import archive_action
 from stompy_ticketing.refs import TicketRefError, coerce_ticket_ref
-from stompy_ticketing.ticket_projection import get_view, status_change as _status_change
+from stompy_ticketing.ticket_projection import card_with_size as _card_with_size, get_view, status_change as _status_change
 from stompy_ticketing.ticket_answers import present_answer
 from stompy_ticketing.ticket_display import _decorate_display_ids, _display_prefix, _url_project
 from stompy_ticketing.read_tools import register_ticket_read
@@ -32,6 +32,7 @@ from stompy_ticketing.tool_annotations import READ_ONLY as _DEFAULT_READ_ONLY, W
 from stompy_ticketing.safe_regex import compile_search_regex
 from stompy_ticketing.response_encoding import _omit_empty, toon_encode as _toon_encode
 from stompy_ticketing.search_scope import needs_scope_host, shared_search
+from stompy_ticketing.list_scope import PageInteger, legacy_list, list_scope_answer
 from stompy_ticketing.tool_actions import (
     TICKET_WRITE_ACTIONS, TICKET_READ_ACTIONS, TICKET_LINK_WRITE_ACTIONS, TICKET_LINK_READ_ACTIONS,
 )
@@ -46,7 +47,6 @@ from stompy_ticketing.models import (
     Priority,
     TicketCreate,
     TicketLinkCreate,
-    TicketListFilters,
     TicketType,
     TicketUpdate,
 )
@@ -115,16 +115,6 @@ def _safe_json(data: Any) -> str:
         return mcp_error('RESPONSE_ENCODING_FAILED', str(e))
 
 
-def _card_with_size(ticket) -> dict:
-    """The card projection plus the length of the body it leaves out
-    (STOMPY-3721): enough to orient and to confirm a write, never the body."""
-    card = TicketService.to_card(ticket).model_dump()
-    card["description_chars"] = len(ticket.description or "")
-    return card
-
-
-
-
 def register_ticketing_tools(
     mcp_instance: Any,
     get_db_func: Callable,
@@ -140,6 +130,7 @@ def register_ticketing_tools(
     read_only_annotations: Optional[Any] = None,
     write_annotations: Optional[Any] = None,
     search_tickets_func: Optional[Callable] = None,
+    list_tickets_func: Optional[Callable] = None,
 ) -> None:
     """Register ticketing MCP tools on the given FastMCP instance.
 
@@ -272,8 +263,8 @@ def register_ticketing_tools(
             "the ticket then closes with the positive terminal (done/resolved/shipped/decided) "
             "and the text is kept on it as the closing note."
         ] = None,
-        limit: Annotated[Optional[int], "Max tickets for list (default 20, max 200)"] = None,
-        offset: Annotated[Optional[int], "Skip N tickets for list pagination"] = None,
+        limit: Annotated[Optional[PageInteger], "Max tickets for list (default 20, max 200; aggregate max 100)"] = None,
+        offset: Annotated[Optional[PageInteger], "Skip N tickets per project for list pagination"] = None,
         include_archived: Annotated[bool, "Include archived tickets in list"] = False,
         project: Annotated[Optional[str], "Project name"] = None,
         grep: Annotated[Optional[str], "Filter list titles by fnmatch glob (max 200 characters, e.g. 'auth*')"] = None,
@@ -296,10 +287,17 @@ def register_ticketing_tools(
         agent_label: Annotated[str, "Caller-supplied agent label for leases; data, not account identity (max80)"] = "",
         ttl_minutes: Annotated[int, "Lease duration for claim/claim_next (1..480, default60)"] = 60,
         dry_run: Annotated[bool, "create only: return possible_duplicates, create nothing"] = False,
+        projects: Annotated[Optional[List[str]], "list only: 1..20 explicit project names/addresses; excludes project"] = None,
+        per_project_limit: Annotated[Optional[PageInteger], "Aggregate list only: rows per project (default20, 1..100)"] = None,
+        project_offset: Annotated[Optional[PageInteger], "Aggregate list only: project='*' discovery page offset"] = None,
     ) -> str:
         """Manage tickets. Use ticket_read for get/list/list_tags without write approval. Read actions remain compatible here. Pass project= on every call.
 
         Payloads: list returns CARDS (no description body; description_preview instead) — get returns the FULL record (fields='card' for the card plus description_chars); append returns a receipt (card + appended_chars, description_chars); move/close return the status change only.
+
+        List aggregation is explicit: projects=[...] or project='*'. Grouped
+        results name skipped projects and bound total/per-project rows. Omitted
+        project keeps the existing session behavior; other actions reject scope.
 
         action → required params:
           create      → title (type defaults to task); the response names possible_duplicates (dry_run=True: only those)
@@ -326,6 +324,15 @@ def register_ticketing_tools(
         Refusals name the workflow alternatives. To finish a ticket, use close."""
         _prefix_token = None
         try:
+            list_answer = list_scope_answer(
+                list_tickets_func, action, project=project, projects=projects,
+                per_project_limit=per_project_limit, project_offset=project_offset,
+                limit=limit, offset=offset, type_filter=type, status_filter=status,
+                priority_filter=priority, assignee=assignee, tags=tags, grep=grep,
+                include_archived=include_archived, fields=fields,
+            )
+            if list_answer is not None:
+                return list_answer
             if action == "list" and grep is not None and len(grep) > MAX_GREP_LENGTH:
                 return mcp_error(
                     "INVALID_ARGUMENT",
@@ -513,20 +520,11 @@ def register_ticketing_tools(
                     return _safe_json(move_answer(result, schema, status, notify_resolution_func))
 
                 elif action == "list":
-                    effective_limit = min(limit, 200) if limit is not None else 20
-                    effective_offset = offset if offset is not None else 0
-                    filters = TicketListFilters(
-                        type=TicketType(type) if type else None,
-                        status=status,
-                        priority=Priority(priority) if priority else None,
-                        assignee=assignee,
-                        tags=tags,
-                        grep=grep,
-                        limit=effective_limit,
-                        offset=effective_offset,
-                        include_archived=include_archived,
+                    result = legacy_list(
+                        service, conn, schema, type_filter=type, status_filter=status,
+                        priority_filter=priority, assignee=assignee, tags=tags, grep=grep,
+                        limit=limit, offset=offset, include_archived=include_archived, fields=fields,
                     )
-                    result = service.list_tickets(conn, schema, filters, fields=fields or "card")
                     return _safe_json(result)
 
                 elif action == "list_tags":
