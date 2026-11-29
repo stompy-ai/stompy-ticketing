@@ -57,6 +57,12 @@ CONTROLS = {
 
 def cuts() -> list[tuple]:
     return [
+        ("older_host_silently_uses_session_for_new_scope", HOST,
+         "if needs_scope_host(project, projects, per_project_limit, project_offset):",
+         "if False and needs_scope_host(project, projects, per_project_limit, project_offset):",
+         {U + "test_older_host_refuses_unsupported_scope_before_using_a_session[" + case + "-" + entry + "]"
+          for case in ("projects", "wildcard", "per-project-limit", "project-page")
+          for entry in ("plugin", "tools")}),
         ("host_scope_replaced_by_legacy_session_selection", HOST,
          "if search_tickets_func is not None:", "if False and search_tickets_func is not None:", VALID | BAD_NAMES),
         ("raw_project_replaced_by_session", SCOPE, "project=project, projects=projects,",

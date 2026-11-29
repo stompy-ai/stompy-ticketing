@@ -2,6 +2,7 @@
 
 import copy
 import inspect
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -162,3 +163,40 @@ def test_search_body_remains_synchronous_inside_the_coroutine(registered: Simple
         coroutine.send(None)
     assert parse_tool_response(done.value.value) == PAYLOAD
     no_legacy_calls(registered)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry_name", ["plugin", "tools"])
+@pytest.mark.parametrize("arguments", [{"projects": ["alpha"]}, {"project": "*"},
+                                       {"per_project_limit": 3}, {"project_offset": 20}],
+                         ids=["projects", "wildcard", "per-project-limit", "project-page"])
+async def test_older_host_refuses_unsupported_scope_before_using_a_session(
+    monkeypatch: pytest.MonkeyPatch, entry_name: str, arguments: dict,
+) -> None:
+    from stompy_ticketing.models import SearchResult
+    from stompy_ticketing.service import TicketService
+
+    conn, _ = _mock_conn_and_cursor()
+    acquired = Mock()
+    query = Mock(return_value=SearchResult(tickets=[], total=0, query="needle"))
+    monkeypatch.setattr(TicketService, "search_tickets", query)
+
+    @contextmanager
+    def connection(project: str | None = None, *, require_write: bool = True):
+        acquired(project, require_write=require_write)
+        yield conn
+
+    manager = FastMCP("3913-older-host")
+    resolve = Mock(return_value="session_project")
+    check = Mock(return_value=None)
+    kwargs = dict(mcp_instance=manager, get_db_func=connection,
+                  get_project_func=resolve, check_project_func=check)
+    if entry_name == "plugin":
+        from fastapi import APIRouter
+        kwargs["api_router"] = APIRouter()
+    (register_plugin if entry_name == "plugin" else register_ticketing_tools)(**kwargs)
+    result = parse_tool_response(await manager._tool_manager.call_tool(
+        "ticket_search", {"query": "needle", **arguments}))
+    assert result["error"] == "SEARCH_FAILED" and "does not support multi-project" in result["message"]
+    for spy in (resolve, check, acquired, query):
+        spy.assert_not_called()
