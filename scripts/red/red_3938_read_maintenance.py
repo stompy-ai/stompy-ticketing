@@ -42,6 +42,9 @@ ISEARCH = {INCLUDED + "[" + door + "-search]" for door in ("mcp", "rest")}
 ILIST = {INCLUDED + "[mcp-" + operation + "]" for operation in ("list", "legacy_list")}
 NDETAIL = {N + "test_native_detail_projects_due_deadline_before_and_after_physical_sweep[" + door + "]"
            for door in ("mcp", "rest")}
+WORD = N + "test_native_null_vector_search_keeps_word_semantics_before_and_after_backfill"
+WPOS = {WORD + "[needles-expected0-" + door + "]" for door in ("mcp", "rest")}
+WNEG = {WORD + "[need-expected1-" + door + "]" for door in ("mcp", "rest")}
 WRITES = {U + "test_successful_write_runs_both_throttled_maintenance_kinds[" + op + "]"
           for op in ("create", "append", "update", "move", "close")}
 WRITES |= {N + "test_native_successful_write_runs_physical_archive_and_backfill[" + door + "]"
@@ -58,7 +61,7 @@ def cuts():
     boarded = {U + "test_mcp_read_never_runs_archive_or_backfill[ticket_board-arguments2]",
                U + "test_direct_service_read_never_runs_maintenance[board]"} | NBOARD | IBOARD
     searched = {U + "test_mcp_read_never_runs_archive_or_backfill[ticket_search-arguments3]",
-                U + "test_direct_service_read_never_runs_maintenance[search]"} | NSEARCH | ISEARCH
+                U + "test_direct_service_read_never_runs_maintenance[search]"} | NSEARCH | ISEARCH | WPOS | WNEG
     return [
         ("list_archives_on_read", "stompy_ticketing/ticket_listing.py",
          "        _bound_list(conn)\n        return _list_rows",
@@ -72,22 +75,22 @@ def cuts():
         ("search_repairs_on_read", "stompy_ticketing/ticket_search.py",
          "    cur = conn.cursor()\n    tsquery_param",
          "    service._backfill_null_tsvectors(conn, schema)\n    cur = conn.cursor()\n    tsquery_param",
-         searched | {U + "test_search_has_parameterized_plain_text_fallback_for_each_null_vector_term"}),
+         searched | {U + "test_search_has_parameterized_read_time_fallback_for_null_vectors"}),
         ("stale_rule_ignored", "stompy_ticketing/read_queries.py",
          'active = "archived_at IS NULL AND NOT (" + stale + ")"',
-         'active = "archived_at IS NULL AND (true OR (" + stale + "))"', NREADS),
+         'active = "archived_at IS NULL AND (true OR (" + stale + "))"', NREADS | WPOS),
         ("logical_archive_count_ignored", "stompy_ticketing/read_queries.py",
          'archived = "archived_at IS NOT NULL OR (" + stale + ")"',
          'archived = "archived_at IS NOT NULL AND (true OR (" + stale + "))"', NBOARD | IBOARD),
         ("null_vector_match_disabled", "stompy_ticketing/read_queries.py",
          '"(content_tsvector IS NULL AND ("',
-         '"(content_tsvector IS NULL AND false AND ("', NSEARCH | ISEARCH),
+         '"(content_tsvector IS NULL AND false AND ("', NSEARCH | ISEARCH | WPOS),
         ("null_vector_rank_lost", "stompy_ticketing/ticket_search.py",
          "coalesce(title, '') || ' ' || coalesce(description, '')",
-         "''", NSEARCH | ISEARCH),
+         "''", NSEARCH | ISEARCH | WPOS),
         ("ttl_boundary_archived_early", "stompy_ticketing/read_queries.py",
          '"closed_at IS NOT NULL AND closed_at < %s "',
-         '"closed_at IS NOT NULL AND closed_at <= %s "', NREADS),
+         '"closed_at IS NOT NULL AND closed_at <= %s "', NREADS | WPOS),
         ("write_archive_disabled", "stompy_ticketing/write_maintenance.py",
          "    sweep_if_due(service, conn, schema)",
          "    sweep_if_due(service, conn, schema) if False else None", WRITES),

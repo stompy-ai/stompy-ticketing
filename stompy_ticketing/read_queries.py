@@ -39,15 +39,11 @@ def projected_archived_at(row):
 
 
 def search_match(tsquery):
-    """Indexed full-text rows, or literal terms for a pre-trigger NULL vector."""
-    terms = tsquery.split(" | ")
-    fragments, params = [], [tsquery]
-    for term in terms:
-        escaped = term.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
-        fragments.append("(title ILIKE %s OR description ILIKE %s)")
-        params.extend(["%" + escaped + "%"] * 2)
+    """Use the trigger's exact English word semantics for pre-trigger rows too."""
     condition = (
         "(content_tsvector @@ to_tsquery('english', %s) OR "
-        "(content_tsvector IS NULL AND (" + " OR ".join(fragments) + ")))"
+        "(content_tsvector IS NULL AND ("
+        "to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')) "
+        "@@ to_tsquery('english', %s))))"
     )
-    return condition, params
+    return condition, [tsquery, tsquery]
