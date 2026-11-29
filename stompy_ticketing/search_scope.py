@@ -39,11 +39,11 @@ def needs_scope_host(project: Optional[str], projects: Optional[list[str]],
     return projects is not None or project == "*" or per_project_limit != 20 or project_offset != 0
 
 
-def shared_search(callback: Callable[..., dict[str, Any]], *, query: str,
+def shared_search(callback: Callable[..., Optional[dict[str, Any]]], *, query: str,
                   project: Optional[str], projects: Optional[list[str]],
                   type_filter: Optional[str], status_filter: Optional[str], limit: int,
                   per_project_limit: int, project_offset: int, include_archived: bool,
-                  regex: str, fields: Optional[str]) -> str:
+                  regex: str, fields: Optional[str]) -> Optional[str]:
     refusal = scope_refusal(project, projects, limit, per_project_limit, project_offset)
     if refusal is not None:
         return mcp_error("INVALID_ARGUMENT", refusal)
@@ -51,6 +51,12 @@ def shared_search(callback: Callable[..., dict[str, Any]], *, query: str,
                        type_filter=type_filter, status_filter=status_filter, limit=limit,
                        per_project_limit=per_project_limit, project_offset=project_offset,
                        include_archived=include_archived, regex=regex, fields=fields or "card")
+    if payload is None:
+        # Only the unchanged singular scope can delegate to the legacy body.
+        # An aggregate refusal must never become a session-narrowed answer.
+        if project not in (None, "*") and projects is None and not needs_scope_host(project, projects, per_project_limit, project_offset):
+            return None
+        return mcp_error("SEARCH_FAILED", "The host declined this search scope; no session fallback was used.")
     # The host already shaped each group's canonical prefix and address. The
     # legacy single-project presenter would overwrite those with one context.
     return toon_encode(payload)

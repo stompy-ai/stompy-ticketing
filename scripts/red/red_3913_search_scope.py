@@ -16,7 +16,8 @@ from red_3938_read_annotations import api
 ROOT = Path(__file__).resolve().parents[2]
 U = "tests.test_3913_search_scope::"
 FILES = ["tests/test_3913_search_scope.py", "tests/test_3939_ticket_retries.py",
-         "tests/test_3938_read_annotations.py", "tests/test_write_gate_contract.py"]
+         "tests/test_3938_read_annotations.py", "tests/test_write_gate_contract.py",
+         "tests/test_3913_singular_wire.py"]
 HOST = "stompy_ticketing/mcp_tools.py"
 SCOPE = "stompy_ticketing/search_scope.py"
 
@@ -38,6 +39,11 @@ BAD_NAMES = names(BAD, "mixed", "mixed-wildcard", "empty", "project-cap", "blank
                   "blank-single", "whitespace-single", "explicit-offset", "zero-total", "total-cap",
                   "zero-per-project", "per-project-cap", "negative-offset", "offset-cap")
 VALID = RAW | FILTER | PAGE | PARTIAL | PREFIX | BODY
+S = "tests.test_3913_singular_wire::"
+SINGULAR = {S + "test_explicit_host_decline_keeps_singular_wire_and_access_byte_identical[" + scenario + "-" + entry + "]"
+            for scenario in ("card", "full", "regex", "missing", "unavailable") for entry in ("tools", "plugin")}
+DECLINE = {S + "test_host_decline_cannot_narrow_an_aggregate_to_a_session[" + scope + "]"
+           for scope in ("omitted", "wildcard", "projects")}
 CONTROLS = {
     "tests.test_3939_ticket_retries::" + function for function in (
         "test_search_uses_session_project_for_validation_and_acquisition",
@@ -64,7 +70,7 @@ def cuts() -> list[tuple]:
           for case in ("projects", "wildcard", "per-project-limit", "project-page")
           for entry in ("plugin", "tools")}),
         ("host_scope_replaced_by_legacy_session_selection", HOST,
-         "if search_tickets_func is not None:", "if False and search_tickets_func is not None:", VALID | BAD_NAMES),
+         "if search_tickets_func is not None:", "if False and search_tickets_func is not None:", VALID | BAD_NAMES | SINGULAR | DECLINE),
         ("raw_project_replaced_by_session", SCOPE, "project=project, projects=projects,",
          'project="session_should_not_select_search", projects=projects,', RAW | FILTER),
         ("explicit_projects_dropped", SCOPE, "project=project, projects=projects,",
@@ -97,6 +103,10 @@ def cuts() -> list[tuple]:
          'payload["projects"] = [p for p in payload["projects"] if p["tickets"]]\n    return toon_encode(payload)', PARTIAL),
         ("group_prefixes_replaced_by_one_prefix", SCOPE, "return toon_encode(payload)",
          'for group in payload["projects"]:\n        for ticket in group["tickets"]:\n            ticket["display_id"] = f\'WRONG-{ticket["id"]}\'\n    return toon_encode(payload)', VALID),
+        ("singular_decline_not_delegated", HOST, "if scoped_answer is not None:", "if True:", SINGULAR),
+        ("aggregate_decline_uses_session", SCOPE,
+         'if project not in (None, "*") and projects is None and not needs_scope_host(project, projects, per_project_limit, project_offset):',
+         'if True:', DECLINE),
     ]
 
 
