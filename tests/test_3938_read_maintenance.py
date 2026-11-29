@@ -130,3 +130,30 @@ def test_control_refused_write_does_not_run_maintenance(registered):
         TicketService().append_description(conn, "demo", 1, " ")
     archive.assert_not_called()
     backfill.assert_not_called()
+
+
+def test_missing_ticket_write_does_not_run_maintenance(registered):
+    _, archive, backfill, conn, cur = registered
+    cur.fetchone.return_value = None
+    assert TicketService().append_description(conn, "demo", 999, "missing") is None
+    archive.assert_not_called()
+    backfill.assert_not_called()
+
+
+@pytest.mark.parametrize("status,closed,stored,expected", [
+    ("resolved", 1.0, None, 1_209_601.0),
+    ("resolved", FIXED_TIME - 1_209_600, None, None),
+    ("resolved", FIXED_TIME - 1_209_600 + 1, None, None),
+    ("triage", 1.0, None, None),
+    ("resolved", None, None, None),
+    ("unknown", 1.0, None, None),
+    ("resolved", 1.0, 42.0, 42.0),
+    ("triage", 1.0, 0.0, 0.0),
+])
+def test_archival_projection_is_due_deadline_and_never_mutates_row(
+    registered, status, closed, stored, expected
+):
+    row = _make_ticket_row(type="bug", status=status, closed_at=closed, archived_at=stored)
+    before = row.copy()
+    assert TicketService()._row_to_response(row).archived_at == expected
+    assert row == before
