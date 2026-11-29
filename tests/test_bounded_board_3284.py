@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from stompy_ticketing.service import TicketService
+from stompy_ticketing.write_maintenance import maintain
 from tests.board_fake import board_conn as _conn
 from tests.test_service import _make_ticket_row
 
@@ -198,8 +199,8 @@ class TestStaleSweepIsThrottled:
         mod = self._throttle_module()
         svc = _service()
         with patch.object(mod, "_last_sweep", {}), patch.object(mod, "_clock", return_value=1000.0):
-            svc.board_view(_conn([], dsn=DB)[0], SCHEMA, view="summary")
-            svc.board_view(_conn([], dsn=DB)[0], SCHEMA, view="kanban")
+            maintain(svc, _conn([], dsn=DB)[0], SCHEMA)
+            maintain(svc, _conn([], dsn=DB)[0], SCHEMA)
         assert svc.archive_stale_tickets.call_count == 1
 
     def test_board_read_after_the_window_sweeps_again(self):
@@ -207,11 +208,11 @@ class TestStaleSweepIsThrottled:
         svc = _service()
         with patch.object(mod, "_last_sweep", {}), patch.object(mod, "_clock") as clock:
             clock.return_value = 1000.0
-            svc.board_view(_conn([], dsn=DB)[0], SCHEMA, view="summary")
+            maintain(svc, _conn([], dsn=DB)[0], SCHEMA)
             clock.return_value = 1000.0 + mod.SWEEP_INTERVAL_SECONDS - 1
-            svc.board_view(_conn([], dsn=DB)[0], SCHEMA, view="summary")
+            maintain(svc, _conn([], dsn=DB)[0], SCHEMA)
             clock.return_value = 1000.0 + mod.SWEEP_INTERVAL_SECONDS
-            svc.board_view(_conn([], dsn=DB)[0], SCHEMA, view="summary")
+            maintain(svc, _conn([], dsn=DB)[0], SCHEMA)
         assert svc.archive_stale_tickets.call_count == 2
 
     def test_window_is_per_schema_and_per_database(self):
@@ -221,9 +222,9 @@ class TestStaleSweepIsThrottled:
         svc = _service()
         other_db = {"host": "tenant-neon", "port": "5432", "dbname": "d"}
         with patch.object(mod, "_last_sweep", {}), patch.object(mod, "_clock", return_value=1000.0):
-            svc.board_view(_conn([], dsn=DB)[0], SCHEMA, view="summary")
-            svc.board_view(_conn([], dsn=DB)[0], "other_schema", view="summary")
-            svc.board_view(_conn([], dsn=other_db)[0], SCHEMA, view="summary")
+            maintain(svc, _conn([], dsn=DB)[0], SCHEMA)
+            maintain(svc, _conn([], dsn=DB)[0], "other_schema")
+            maintain(svc, _conn([], dsn=other_db)[0], SCHEMA)
         assert svc.archive_stale_tickets.call_count == 3
 
     def test_a_failing_sweep_never_fails_the_board(self):

@@ -40,7 +40,8 @@ class TestServiceWritesTheFiler:
             out = TicketService().create_ticket(
                 conn, "proj", TicketCreate(title="t", type="task"), changed_by="51"
             )
-        sql, params = cur.execute.call_args.args
+        sql, params = next(c.args for c in cur.execute.call_args_list
+                           if "INSERT INTO" in str(c.args[0]) and "RETURNING *" in str(c.args[0]))
         assert "created_by" in str(sql) and params[-1] == "51"
         assert out.created_by == "51"
 

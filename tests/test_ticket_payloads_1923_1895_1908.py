@@ -99,7 +99,7 @@ class TestListAndSearchReturnCards:
         for row in rows:
             row["description_chars"] = len(row.pop("description"))
             row["description_preview"] = "x" * 100 + "..."
-        cur.fetchall.side_effect = [[], rows, [], []]
+        cur.fetchall.side_effect = [rows, [], []]
 
         result = self.service.list_tickets(conn, SCHEMA, TicketListFilters())
 
@@ -110,7 +110,7 @@ class TestListAndSearchReturnCards:
 
     def test_list_fields_full_keeps_the_body(self):
         conn, cur = _conn([_row()])
-        cur.fetchall.side_effect = [[], [_row()], [], []]
+        cur.fetchall.side_effect = [[_row()], [], []]
 
         result = self.service.list_tickets(conn, SCHEMA, TicketListFilters(), fields="full")
 
@@ -118,7 +118,7 @@ class TestListAndSearchReturnCards:
 
     def test_search_default_rows_are_cards(self):
         conn, cur = _conn([_row()])
-        cur.fetchall.side_effect = [[], [_row()]]  # archive sweep, results
+        cur.fetchall.side_effect = [[_row()]]  # archive sweep, results
 
         result = self.service.search_tickets(conn, SCHEMA, "test")
 
@@ -127,7 +127,7 @@ class TestListAndSearchReturnCards:
 
     def test_search_fields_full_keeps_the_body(self):
         conn, cur = _conn([_row()])
-        cur.fetchall.side_effect = [[], [_row()]]
+        cur.fetchall.side_effect = [[_row()]]
 
         result = self.service.search_tickets(conn, SCHEMA, "test", fields="full")
 
@@ -362,7 +362,7 @@ def _app(conn):
 class TestRestSearchFields:
     async def test_search_defaults_to_cards(self):
         conn, cur = _conn([_row()])
-        cur.fetchall.side_effect = [[], [_row()]]
+        cur.fetchall.side_effect = [[_row()]]
         async with AsyncClient(transport=ASGITransport(app=_app(conn)), base_url="http://t") as client:
             r = await client.get(f"/projects/{SCHEMA}/tickets/search", params={"query": "test"})
         assert r.status_code == 200
@@ -372,7 +372,7 @@ class TestRestSearchFields:
 
     async def test_search_fields_full_returns_the_body(self):
         conn, cur = _conn([_row()])
-        cur.fetchall.side_effect = [[], [_row()]]
+        cur.fetchall.side_effect = [[_row()]]
         async with AsyncClient(transport=ASGITransport(app=_app(conn)), base_url="http://t") as client:
             r = await client.get(f"/projects/{SCHEMA}/tickets/search", params={"query": "test", "fields": "full"})
         assert r.json()["tickets"][0]["description"] == LONG

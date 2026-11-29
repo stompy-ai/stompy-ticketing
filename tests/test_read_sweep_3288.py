@@ -12,6 +12,7 @@ never carries over between tests.
 from unittest.mock import MagicMock
 
 from stompy_ticketing.service import TicketService
+from stompy_ticketing.write_maintenance import maintain
 from tests.test_service import FIXED_TIME, _mock_conn_and_cursor, _sql_to_str
 
 SCHEMA = "test_project"
@@ -36,29 +37,29 @@ def _read_conn(database):
 class TestListAndSearchShareTheBoardThrottle:
     def test_second_list_within_the_window_does_not_sweep(self):
         svc = _service()
-        svc.list_tickets(_read_conn("list-twice"), SCHEMA)
-        svc.list_tickets(_read_conn("list-twice"), SCHEMA)
+        maintain(svc, _read_conn("list-twice"), SCHEMA)
+        maintain(svc, _read_conn("list-twice"), SCHEMA)
         assert svc.archive_stale_tickets.call_count == 1
 
     def test_second_search_within_the_window_does_not_sweep(self):
         svc = _service()
-        svc.search_tickets(_read_conn("search-twice"), SCHEMA, "sweep")
-        svc.search_tickets(_read_conn("search-twice"), SCHEMA, "sweep")
+        maintain(svc, _read_conn("search-twice"), SCHEMA)
+        maintain(svc, _read_conn("search-twice"), SCHEMA)
         assert svc.archive_stale_tickets.call_count == 1
 
     def test_board_list_and_search_share_one_window(self):
         """One helper, one window: a board read suppresses the next list and
         search on the same (database, schema), and vice versa."""
         svc = _service()
-        svc.board_view(_read_conn("shared"), SCHEMA, view="summary")
-        svc.list_tickets(_read_conn("shared"), SCHEMA)
-        svc.search_tickets(_read_conn("shared"), SCHEMA, "sweep")
+        maintain(svc, _read_conn("shared"), SCHEMA)
+        maintain(svc, _read_conn("shared"), SCHEMA)
+        maintain(svc, _read_conn("shared"), SCHEMA)
         assert svc.archive_stale_tickets.call_count == 1
 
     def test_list_window_is_per_schema(self):
         svc = _service()
-        svc.list_tickets(_read_conn("per-schema"), SCHEMA)
-        svc.list_tickets(_read_conn("per-schema"), "other_schema")
+        maintain(svc, _read_conn("per-schema"), SCHEMA)
+        maintain(svc, _read_conn("per-schema"), "other_schema")
         assert svc.archive_stale_tickets.call_count == 2
 
     def test_a_failing_sweep_never_fails_list_or_search(self):

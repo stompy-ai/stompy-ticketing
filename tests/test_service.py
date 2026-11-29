@@ -26,6 +26,7 @@ from stompy_ticketing.service import (
     TicketService,
     get_all_terminal_statuses,
 )
+from stompy_ticketing.write_maintenance import maintain
 
 
 # --------------------------------------------------------------------------- #
@@ -1117,7 +1118,7 @@ class TestSearchTicketsBackfillIntegration:
         conn, cur = _mock_conn_and_cursor(rows=rows)
         cur.fetchall.return_value = rows
 
-        self.service.search_tickets(conn, SCHEMA, "test query")
+        maintain(self.service, conn, SCHEMA)
 
         self.service._backfill_null_tsvectors.assert_called_once_with(conn, SCHEMA)
 

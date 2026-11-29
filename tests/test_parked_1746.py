@@ -373,6 +373,10 @@ class TestBoardHidesParked:
         self.service.board_view(conn, SCHEMA, type_filter="bug", view="summary")
 
         text, params = _executed(cur, "NOT IN")
+        offset = text.index("status NOT IN (")
+        first = text[:offset].count("%s")
+        size = text[offset:].split(")", 1)[0].count("%s")
+        params = params[first:first + size]
         assert PARKED in params and "wont_fix" in params and "done" not in params
 
 

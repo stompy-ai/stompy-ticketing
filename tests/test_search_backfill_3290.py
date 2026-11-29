@@ -18,6 +18,8 @@ from unittest.mock import MagicMock, patch
 
 from stompy_ticketing import stale_archive
 from stompy_ticketing.service import TicketService
+from stompy_ticketing.write_maintenance import maintain
+from stompy_ticketing.stale_archive import sweep_if_due
 from tests.test_service import _mock_conn_and_cursor
 
 SCHEMA = "test_project"
@@ -44,8 +46,8 @@ def _read_conn(database):
 class TestSearchBackfillIsThrottled:
     def test_second_search_within_the_window_does_not_backfill(self):
         svc = _service()
-        svc.search_tickets(_read_conn("twice"), SCHEMA, "needle")
-        svc.search_tickets(_read_conn("twice"), SCHEMA, "needle")
+        maintain(svc, _read_conn("twice"), SCHEMA)
+        maintain(svc, _read_conn("twice"), SCHEMA)
         assert svc._backfill_null_tsvectors.call_count == 1
 
     def test_search_after_the_window_backfills_again(self):
@@ -54,29 +56,29 @@ class TestSearchBackfillIsThrottled:
         with patch.object(stale_archive, "_clock") as clock:
             for now in (1000.0, 1000.0 + window - 1, 1000.0 + window):
                 clock.return_value = now
-                svc.search_tickets(_read_conn("window"), SCHEMA, "needle")
+                maintain(svc, _read_conn("window"), SCHEMA)
         assert svc._backfill_null_tsvectors.call_count == 2
 
     def test_a_full_batch_rearms_so_a_backlog_still_drains_per_search(self):
         svc = _service(backfilled=FULL_BATCH)
-        svc.search_tickets(_read_conn("backlog"), SCHEMA, "needle")
-        svc.search_tickets(_read_conn("backlog"), SCHEMA, "needle")
+        maintain(svc, _read_conn("backlog"), SCHEMA)
+        maintain(svc, _read_conn("backlog"), SCHEMA)
         assert svc._backfill_null_tsvectors.call_count == 2
 
     def test_the_backfill_window_is_its_own_not_the_sweeps(self):
         """A board read stamps the sweep's window; it must not suppress the
         first search's backfill on the same (database, schema)."""
         svc = _service()
-        svc.board_view(_read_conn("own-key"), SCHEMA, view="summary")
-        svc.search_tickets(_read_conn("own-key"), SCHEMA, "needle")
-        svc.search_tickets(_read_conn("own-key"), SCHEMA, "needle")
+        sweep_if_due(svc, _read_conn("own-key"), SCHEMA)
+        maintain(svc, _read_conn("own-key"), SCHEMA)
+        maintain(svc, _read_conn("own-key"), SCHEMA)
         assert svc.archive_stale_tickets.call_count == 1
         assert svc._backfill_null_tsvectors.call_count == 1
 
     def test_window_is_per_schema(self):
         svc = _service()
-        svc.search_tickets(_read_conn("per-schema"), SCHEMA, "needle")
-        svc.search_tickets(_read_conn("per-schema"), "other_schema", "needle")
+        maintain(svc, _read_conn("per-schema"), SCHEMA)
+        maintain(svc, _read_conn("per-schema"), "other_schema")
         assert svc._backfill_null_tsvectors.call_count == 2
 
 
