@@ -240,3 +240,34 @@ async def test_native_detail_projects_due_deadline_before_and_after_physical_swe
     assert after["id"] == 1 and after["archived_at"] == before["archived_at"]
     assert maintained["tickets"][0]["archived_at"] == before["archived_at"]
     assert native.snapshot() == maintained
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", ["mcp", "rest"])
+@pytest.mark.parametrize("query,expected", [("needles", {2, 3, 4, 6}), ("need", set())])
+async def test_native_null_vector_search_keeps_word_semantics_before_and_after_backfill(
+    native, door, query, expected
+):
+    async def search():
+        if door == "rest":
+            response = native.client.get(
+                f"/projects/{native.schema}/tickets/search", params={"query": query}
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+        response = await native.manager.call_tool("ticket_search", {
+            "project": native.schema, "query": query,
+        })
+        blocks = response[0] if isinstance(response, tuple) else response
+        payload = parse_tool_response(blocks[0].text)
+        assert not payload.get("error"), payload
+        return payload
+
+    before = await search()
+    assert native.snapshot() == native.before
+    assert {row["id"] for row in before.get("tickets", [])} == expected
+    with native.connection(native.schema, require_write=True) as conn:
+        assert service.TicketService()._backfill_null_tsvectors(conn, native.schema) == 1
+    maintained = native.snapshot()
+    assert await search() == before
+    assert native.snapshot() == maintained
