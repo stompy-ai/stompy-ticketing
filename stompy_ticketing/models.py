@@ -190,6 +190,8 @@ def _unset(v: Any) -> bool:
 
 
 class TicketResponse(BaseModel):
+    unchanged: Optional[bool] = Field(None, exclude_if=_unset)
+    message: Optional[str] = Field(None, exclude_if=_unset)
     id: int
     title: str
     description: Optional[str] = None

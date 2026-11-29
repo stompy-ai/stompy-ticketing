@@ -321,7 +321,8 @@ async def transition_ticket(name: str, ticket_id: int, body: TicketTransition):
             result.links, result.context_links = links
         except InvalidTransitionError as e:
             raise HTTPException(status_code=422, detail=str(e))
-    _invalidate_ticket_cache(name)
+    if getattr(result, "unchanged", None) is not True:
+        _invalidate_ticket_cache(name)
     return redact_payload(result)
 
 

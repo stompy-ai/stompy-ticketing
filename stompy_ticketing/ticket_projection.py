@@ -79,7 +79,8 @@ def status_change(ticket):
         "title": ticket.title,
         "type": ticket.type,
         "status": ticket.status,
-        "previous_status": latest.old_value if latest else None,
+        "previous_status": (ticket.status if getattr(ticket, "unchanged", None) is True
+                            else latest.old_value if latest else None),
         "closed_at": ticket.closed_at,
         "updated_at": ticket.updated_at,
     }

@@ -18,6 +18,7 @@ from typing import Annotated, Any, Callable, List, Literal, Optional, Union
 
 from stompy_ticketing.arg_types import IdsArg, TagsArg  # STOMPY-3814
 from stompy_ticketing import duplicates
+from stompy_ticketing.move_answer import move_answer
 from stompy_ticketing.db_error_answer import caught_error_answer, is_statement_cancel
 from stompy_ticketing.errors import mcp_error, not_found_error, recoverable_error
 from stompy_ticketing.leases import LeaseRefused
@@ -532,29 +533,7 @@ def register_ticketing_tools(
                     if not result:
                         return not_found_error("Ticket", ticket_id)
 
-                    # Email notification for bug ticket resolutions in mcp_global
-                    if (
-                        notify_resolution_func
-                        and schema == "mcp_global"
-                        and result.type == "bug"
-                        and status in ("resolved", "wont_fix", "closed")
-                    ):
-                        try:
-                            meta = result.metadata or {}
-                            reporter_email = meta.get("reporter_email")
-                            if reporter_email:
-                                notify_resolution_func(
-                                    report={
-                                        "id": result.id,
-                                        "title": result.title,
-                                        "user_email": reporter_email,
-                                    },
-                                    new_status=status,
-                                )
-                        except Exception:
-                            pass  # Email failure should not break the transition
-
-                    return _safe_json({"status": "transitioned", "ticket": _status_change(result)})
+                    return _safe_json(move_answer(result, schema, status, notify_resolution_func))
 
                 elif action == "list":
                     effective_limit = min(limit, 200) if limit is not None else 20
@@ -873,26 +852,25 @@ def register_ticketing_tools(
         ] = None,
     ) -> str:
         """Full-text search (BM25) over tickets. Returns CARDS (no description body, a bounded description_preview) — ticket(action='get') has the full record; fields='full' for bodies. Excludes archived by default. regex narrows the result set by title/body match."""
-        project_check = check_project_func(project)
-        if project_check:
-            return project_check
-
-        # Validate regex early
-        compiled_regex = None
-        if regex:
-            try:
-                compiled_regex = compile_search_regex(regex)
-            except ValueError as exc:
-                return mcp_error('INVALID_ARGUMENT', str(exc))
-
         _sr_tok = None
         try:
             project_name = get_project_func(project)
+            project_check = check_project_func(project_name)
+            if project_check:
+                return project_check
+
+            compiled_regex = None
+            if regex:
+                try:
+                    compiled_regex = compile_search_regex(regex)
+                except ValueError as exc:
+                    return mcp_error('INVALID_ARGUMENT', str(exc))
+
             _sr_tok = _bind_display(
                 project_name, get_prefix_func(project_name) if get_prefix_func else None
             )
             fetch_limit = limit * 3 if compiled_regex else limit
-            with get_db_func(project, require_write=False) as conn:
+            with get_db_func(project_name, require_write=False) as conn:
                 schema = _get_schema(project_name)
                 want = fields or "card"
                 # regex matches against the BODY, so fetch full rows to
