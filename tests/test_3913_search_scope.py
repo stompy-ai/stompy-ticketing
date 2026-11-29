@@ -32,7 +32,7 @@ PAYLOAD = {
 
 
 @pytest.fixture(params=["plugin", "tools"])
-def registered(request):
+def registered(request: pytest.FixtureRequest) -> SimpleNamespace:
     manager = FastMCP("3913-search-scope")
     callback = Mock(side_effect=lambda **_: copy.deepcopy(PAYLOAD))
     # These spies fail closed if the new path accidentally selects a session.
@@ -56,12 +56,12 @@ def registered(request):
                            check=check, db=db, prefix=prefix, schema=schema)
 
 
-async def invoke(case, **arguments):
+async def invoke(case: SimpleNamespace, **arguments: object) -> dict:
     raw = await case.manager._tool_manager.call_tool("ticket_search", {"query": "needle", **arguments})
     return parse_tool_response(raw)
 
 
-def no_legacy_calls(case):
+def no_legacy_calls(case: SimpleNamespace) -> None:
     for spy in (case.resolve, case.check, case.db, case.prefix, case.schema):
         spy.assert_not_called()
 
@@ -70,7 +70,7 @@ def no_legacy_calls(case):
 @pytest.mark.parametrize("selector", [{}, {"project": "*"}, {"projects": ["alpha", "@owner/beta"]},
                                       {"project": "former-alpha"}],
                          ids=["omitted", "wildcard", "projects", "singular"])
-async def test_raw_scope_reaches_shared_host_before_any_session_or_database(registered, selector):
+async def test_raw_scope_reaches_shared_host_before_any_session_or_database(registered: SimpleNamespace, selector: dict) -> None:
     result = await invoke(registered, **selector)
     assert result == PAYLOAD
     registered.callback.assert_called_once_with(
@@ -82,7 +82,7 @@ async def test_raw_scope_reaches_shared_host_before_any_session_or_database(regi
 
 
 @pytest.mark.asyncio
-async def test_all_filters_and_paging_reach_shared_host_unchanged(registered):
+async def test_all_filters_and_paging_reach_shared_host_unchanged(registered: SimpleNamespace) -> None:
     result = await invoke(registered, projects=["@owner/alpha"], type="bug", status="parked",
                           limit=6, per_project_limit=3, project_offset=0,
                           include_archived=True, regex="needle.*body", fields="full")
@@ -96,14 +96,14 @@ async def test_all_filters_and_paging_reach_shared_host_unchanged(registered):
 
 
 @pytest.mark.asyncio
-async def test_implicit_project_page_reaches_host_without_session_binding(registered):
+async def test_implicit_project_page_reaches_host_without_session_binding(registered: SimpleNamespace) -> None:
     assert await invoke(registered, project_offset=20) == PAYLOAD
     assert registered.callback.call_args.kwargs["project_offset"] == 20
     no_legacy_calls(registered)
 
 
 @pytest.mark.asyncio
-async def test_partial_refusal_and_empty_groups_are_not_rewritten_or_discarded(registered):
+async def test_partial_refusal_and_empty_groups_are_not_rewritten_or_discarded(registered: SimpleNamespace) -> None:
     payload = copy.deepcopy(PAYLOAD)
     payload["projects"][1]["tickets"] = []
     payload["projects"][1]["total"] = 0
@@ -117,7 +117,7 @@ async def test_partial_refusal_and_empty_groups_are_not_rewritten_or_discarded(r
 
 
 @pytest.mark.asyncio
-async def test_host_answer_never_inherits_an_unrelated_display_prefix(registered):
+async def test_host_answer_never_inherits_an_unrelated_display_prefix(registered: SimpleNamespace) -> None:
     from stompy_ticketing.mcp_tools import _bind_display, _unbind_display
     token = _bind_display("unrelated", "WRONG")
     try:
@@ -132,9 +132,12 @@ async def test_host_answer_never_inherits_an_unrelated_display_prefix(registered
     {"project": "alpha", "projects": ["beta"]}, {"project": "*", "projects": ["alpha"]},
     {"projects": []}, {"projects": ["p"] * 21}, {"projects": [" "]},
     {"project": ""}, {"project": " \t"}, {"projects": ["alpha"], "project_offset": 20},
+    {"limit": 0}, {"limit": 101}, {"per_project_limit": 0}, {"per_project_limit": 101},
+    {"project_offset": -1}, {"project_offset": 2_147_483_648},
 ], ids=["mixed", "mixed-wildcard", "empty", "project-cap", "blank-member", "blank-single",
-        "whitespace-single", "explicit-offset"])
-async def test_bad_selector_refuses_before_callback_or_legacy_io(registered, arguments):
+        "whitespace-single", "explicit-offset", "zero-total", "total-cap", "zero-per-project",
+        "per-project-cap", "negative-offset", "offset-cap"])
+async def test_bad_selector_refuses_before_callback_or_legacy_io(registered: SimpleNamespace, arguments: dict) -> None:
     result = await invoke(registered, **arguments)
     assert result["error"] == "INVALID_ARGUMENT"
     registered.callback.assert_not_called()
@@ -142,7 +145,7 @@ async def test_bad_selector_refuses_before_callback_or_legacy_io(registered, arg
 
 
 @pytest.mark.asyncio
-async def test_schema_describes_optional_scope_and_bounded_paging(registered):
+async def test_schema_describes_optional_scope_and_bounded_paging(registered: SimpleNamespace) -> None:
     tool = next(t for t in await registered.manager.list_tools() if t.name == "ticket_search")
     schema = tool.inputSchema
     assert schema["required"] == ["query"]
@@ -152,7 +155,7 @@ async def test_schema_describes_optional_scope_and_bounded_paging(registered):
     assert tool.annotations.readOnlyHint is True and tool.annotations.destructiveHint is False
 
 
-def test_search_body_remains_synchronous_inside_the_coroutine(registered):
+def test_search_body_remains_synchronous_inside_the_coroutine(registered: SimpleNamespace) -> None:
     fn = registered.manager._tool_manager.get_tool("ticket_search").fn
     coroutine = fn(query="needle")
     with pytest.raises(StopIteration) as done:
