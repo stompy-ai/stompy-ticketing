@@ -1,0 +1,161 @@
+"""The real registered search tool dispatches raw scopes before session fallback."""
+
+import copy
+import inspect
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from mcp.server.fastmcp import FastMCP
+
+from stompy_ticketing.mcp_tools import register_ticketing_tools
+from stompy_ticketing.plugin import register_plugin
+from tests.test_service import _mock_conn_and_cursor
+from tests.tool_response import parse_tool_response
+
+PAYLOAD = {
+    "query": "needle",
+    "total": 2,
+    "limit": 20,
+    "per_project_limit": 20,
+    "projects": [
+        {"project": "alpha", "tickets": [{"id": 7, "title": "A", "display_id": "A-7"}],
+         "total": 1, "has_more": False, "url_template": "https://example.invalid/alpha/{id}"},
+        {"project": "beta", "tickets": [{"id": 7, "title": "B", "display_id": "B-7"}],
+         "total": 1, "has_more": False, "url_template": "https://example.invalid/beta/{id}"},
+    ],
+    "skipped_projects": [],
+    "partial": False,
+    "has_more_projects": False,
+    "next_project_offset": None,
+}
+
+
+@pytest.fixture(params=["plugin", "tools"])
+def registered(request):
+    manager = FastMCP("3913-search-scope")
+    callback = Mock(side_effect=lambda **_: copy.deepcopy(PAYLOAD))
+    # These spies fail closed if the new path accidentally selects a session.
+    resolve = Mock(return_value="session_should_not_select_search")
+    check = Mock(return_value='{"error":"INVALID_PROJECT"}')
+    connection, _ = _mock_conn_and_cursor()
+    db = Mock(return_value=connection)
+    prefix = Mock(return_value="WRONG")
+    schema = Mock(return_value="wrong_schema")
+    entry = register_plugin if request.param == "plugin" else register_ticketing_tools
+    kwargs = dict(mcp_instance=manager, get_db_func=db, check_project_func=check,
+                  get_project_func=resolve, get_prefix_func=prefix, resolve_schema_func=schema)
+    if request.param == "plugin":
+        from fastapi import APIRouter
+        kwargs["api_router"] = APIRouter()
+    # On unmodified main exercise its actual refusal, not a TypeError at setup.
+    if "search_tickets_func" in inspect.signature(entry).parameters:
+        kwargs["search_tickets_func"] = callback
+    entry(**kwargs)
+    return SimpleNamespace(manager=manager, callback=callback, resolve=resolve,
+                           check=check, db=db, prefix=prefix, schema=schema)
+
+
+async def invoke(case, **arguments):
+    raw = await case.manager._tool_manager.call_tool("ticket_search", {"query": "needle", **arguments})
+    return parse_tool_response(raw)
+
+
+def no_legacy_calls(case):
+    for spy in (case.resolve, case.check, case.db, case.prefix, case.schema):
+        spy.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selector", [{}, {"project": "*"}, {"projects": ["alpha", "@owner/beta"]},
+                                      {"project": "former-alpha"}],
+                         ids=["omitted", "wildcard", "projects", "singular"])
+async def test_raw_scope_reaches_shared_host_before_any_session_or_database(registered, selector):
+    result = await invoke(registered, **selector)
+    assert result == PAYLOAD
+    registered.callback.assert_called_once_with(
+        query="needle", project=selector.get("project"), projects=selector.get("projects"),
+        type_filter=None, status_filter=None, limit=20, per_project_limit=20,
+        project_offset=0, include_archived=False, regex="", fields="card",
+    )
+    no_legacy_calls(registered)
+
+
+@pytest.mark.asyncio
+async def test_all_filters_and_paging_reach_shared_host_unchanged(registered):
+    result = await invoke(registered, projects=["@owner/alpha"], type="bug", status="parked",
+                          limit=6, per_project_limit=3, project_offset=0,
+                          include_archived=True, regex="needle.*body", fields="full")
+    assert result == PAYLOAD
+    registered.callback.assert_called_once_with(
+        query="needle", project=None, projects=["@owner/alpha"], type_filter="bug",
+        status_filter="parked", limit=6, per_project_limit=3, project_offset=0,
+        include_archived=True, regex="needle.*body", fields="full",
+    )
+    no_legacy_calls(registered)
+
+
+@pytest.mark.asyncio
+async def test_implicit_project_page_reaches_host_without_session_binding(registered):
+    assert await invoke(registered, project_offset=20) == PAYLOAD
+    assert registered.callback.call_args.kwargs["project_offset"] == 20
+    no_legacy_calls(registered)
+
+
+@pytest.mark.asyncio
+async def test_partial_refusal_and_empty_groups_are_not_rewritten_or_discarded(registered):
+    payload = copy.deepcopy(PAYLOAD)
+    payload["projects"][1]["tickets"] = []
+    payload["projects"][1]["total"] = 0
+    payload["skipped_projects"] = [{"project": "requested-private", "code": "PROJECT_NOT_FOUND",
+                                    "message": "Project 'requested-private' not found"}]
+    payload["partial"] = True
+    payload["total"] = 1
+    registered.callback.side_effect = lambda **_: copy.deepcopy(payload)
+    assert await invoke(registered) == payload
+    no_legacy_calls(registered)
+
+
+@pytest.mark.asyncio
+async def test_host_answer_never_inherits_an_unrelated_display_prefix(registered):
+    from stompy_ticketing.mcp_tools import _bind_display, _unbind_display
+    token = _bind_display("unrelated", "WRONG")
+    try:
+        assert await invoke(registered) == PAYLOAD
+    finally:
+        _unbind_display(token)
+    no_legacy_calls(registered)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments", [
+    {"project": "alpha", "projects": ["beta"]}, {"project": "*", "projects": ["alpha"]},
+    {"projects": []}, {"projects": ["p"] * 21}, {"projects": [" "]},
+    {"project": ""}, {"project": " \t"}, {"projects": ["alpha"], "project_offset": 20},
+], ids=["mixed", "mixed-wildcard", "empty", "project-cap", "blank-member", "blank-single",
+        "whitespace-single", "explicit-offset"])
+async def test_bad_selector_refuses_before_callback_or_legacy_io(registered, arguments):
+    result = await invoke(registered, **arguments)
+    assert result["error"] == "INVALID_ARGUMENT"
+    registered.callback.assert_not_called()
+    no_legacy_calls(registered)
+
+
+@pytest.mark.asyncio
+async def test_schema_describes_optional_scope_and_bounded_paging(registered):
+    tool = next(t for t in await registered.manager.list_tools() if t.name == "ticket_search")
+    schema = tool.inputSchema
+    assert schema["required"] == ["query"]
+    assert {"project", "projects", "per_project_limit", "project_offset"} <= schema["properties"].keys()
+    assert "every project" in tool.description.lower()
+    assert "skipped" in tool.description.lower() and "per-project" in tool.description.lower()
+    assert tool.annotations.readOnlyHint is True and tool.annotations.destructiveHint is False
+
+
+def test_search_body_remains_synchronous_inside_the_coroutine(registered):
+    fn = registered.manager._tool_manager.get_tool("ticket_search").fn
+    coroutine = fn(query="needle")
+    with pytest.raises(StopIteration) as done:
+        coroutine.send(None)
+    assert parse_tool_response(done.value.value) == PAYLOAD
+    no_legacy_calls(registered)
