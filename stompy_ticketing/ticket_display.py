@@ -1,9 +1,15 @@
 """Ticket display IDs and presentation, shared without changing stored metadata."""
 
+import contextvars
 from typing import Any
 
 from stompy_ticketing.refs import format_display_id
 from stompy_ticketing.ticket_answers import present_ticket_fields
+
+# Request-local presentation is shared by the registered tool closures. These
+# objects are re-exported from mcp_tools for its existing binding/test contract.
+_display_prefix: contextvars.ContextVar = contextvars.ContextVar("_display_prefix", default=None)
+_url_project: contextvars.ContextVar = contextvars.ContextVar("_url_project", default=None)
 
 
 def _decorate_display_ids(obj: Any, prefix, *, present: bool = True) -> Any:

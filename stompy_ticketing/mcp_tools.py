@@ -12,7 +12,6 @@ and helper functions from the host (Stompy), decoupling this plugin from
 Stompy internals.
 """
 
-import contextvars
 import time as _time
 from typing import Annotated, Any, Callable, List, Literal, Optional, Union
 
@@ -27,7 +26,7 @@ from stompy_ticketing.archive_actions import archive_action
 from stompy_ticketing.refs import TicketRefError, coerce_ticket_ref
 from stompy_ticketing.ticket_projection import get_view, status_change as _status_change
 from stompy_ticketing.ticket_answers import present_answer
-from stompy_ticketing.ticket_display import _decorate_display_ids
+from stompy_ticketing.ticket_display import _decorate_display_ids, _display_prefix, _url_project
 from stompy_ticketing.read_tools import register_ticket_read
 from stompy_ticketing.tool_annotations import READ_ONLY as _DEFAULT_READ_ONLY, WRITE as _DEFAULT_WRITE
 from stompy_ticketing.safe_regex import compile_search_regex
@@ -60,15 +59,6 @@ from stompy_ticketing.service import (
     TicketService,
 )
 
-
-# Display-id prefix for the CURRENT tool call (request-scoped by contextvar —
-# module globals would race concurrent calls). Set by each tool after project
-# resolution; consumed by _safe_json so every response gains display_id
-# without touching 20 call sites.
-_display_prefix: contextvars.ContextVar = contextvars.ContextVar("_display_prefix", default=None)
-# The project the current tool call is about — the other half of a ticket's
-# address (STOMPY-1929). Request-scoped for the same reason as the prefix.
-_url_project: contextvars.ContextVar = contextvars.ContextVar("_url_project", default=None)
 
 # Addresses a whole payload: (payload, project) -> payload, mutated in place.
 # INJECTED BY THE HOST at registration (src/services/object_urls.stamp_urls),
@@ -845,12 +835,14 @@ def register_ticketing_tools(
         _sr_tok = None
         try:
             if search_tickets_func is not None:
-                return shared_search(
+                scoped_answer = shared_search(
                     search_tickets_func, query=query, project=project, projects=projects,
                     type_filter=type, status_filter=status, limit=limit,
                     per_project_limit=per_project_limit, project_offset=project_offset,
                     include_archived=include_archived, regex=regex, fields=fields,
                 )
+                if scoped_answer is not None:
+                    return scoped_answer
             if needs_scope_host(project, projects, per_project_limit, project_offset):
                 return mcp_error("SEARCH_FAILED", "This host does not support multi-project search yet; specify one project.")
             project_name = get_project_func(project)
