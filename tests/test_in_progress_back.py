@@ -88,7 +88,8 @@ def test_move_in_progress_to_backlog_records_history(mock_time):
     conn, cur = _mock_conn_and_cursor()
     cur.fetchone.side_effect = [current, updated]
 
-    result = TicketService().transition_ticket(conn, SCHEMA, 1, "backlog", changed_by="tester")
+    with patch("stompy_ticketing.write_maintenance.maintain"):
+        result = TicketService().transition_ticket(conn, SCHEMA, 1, "backlog", changed_by="tester")
 
     assert result.status == "backlog"
     assert result.closed_at is None

@@ -17,7 +17,7 @@ replace of one big text field. Pinned here (post-Kimi #26, the atomic shape):
   row without bound).
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -48,7 +48,8 @@ class TestAppendDescription:
         cur.fetchone.return_value = _row(description="original\n\nRESULT A")
         conn = MagicMock()
         conn.cursor.return_value = cur
-        out = svc.append_description(conn, "s", 7, "RESULT A", changed_by="agent-a")
+        with patch("stompy_ticketing.write_maintenance.maintain"):
+            out = svc.append_description(conn, "s", 7, "RESULT A", changed_by="agent-a")
         assert out is not None
         stmts = _sqls(cur)
         update = next(q for q in stmts if "UPDATE" in q)
@@ -66,7 +67,8 @@ class TestAppendDescription:
         cur.fetchone.return_value = _row()
         conn = MagicMock()
         conn.cursor.return_value = cur
-        svc.append_description(conn, "s", 7, "RESULT B")
+        with patch("stompy_ticketing.write_maintenance.maintain"):
+            svc.append_description(conn, "s", 7, "RESULT B")
         hist = [c for c in cur.execute.call_args_list if c.args and "ticket_history" in str(c.args[0])]
         assert len(hist) == 1
         params = hist[0].args[1]

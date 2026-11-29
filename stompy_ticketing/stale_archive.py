@@ -1,9 +1,9 @@
-"""Legacy stale-ticket sweep, and the one throttle every read-path write runs through.
+"""Legacy stale-ticket sweep and throttle, invoked after successful writes.
 
-The board, ticket list and ticket search sweep at most once per
-(database, schema) per process per SWEEP_INTERVAL_SECONDS (STOMPY-3284,
-STOMPY-3288). Search's NULL-tsvector backfill runs through the same throttle
-under its own key (STOMPY-3290). The sweep itself is one statement however
+Maintenance runs at most once per (database, schema) per process per
+SWEEP_INTERVAL_SECONDS (STOMPY-3284, STOMPY-3288). NULL-tsvector backfill
+uses the same throttle under its own key (STOMPY-3290). Reads apply logical
+archival and NULL-vector search matching without writing. The sweep itself is one statement however
 many tickets it archives: the UPDATE's RETURNING feeds the history INSERT.
 """
 
@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from psycopg2 import sql
 
-#: A read-path write runs at most once per (kind, database, schema) per this window.
+#: Maintenance runs at most once per (kind, database, schema) per this window.
 SWEEP_INTERVAL_SECONDS = 600
 
 _clock = time.monotonic
@@ -32,8 +32,8 @@ def _database(conn) -> Optional[Tuple[Any, Any, Any]]:
 
 
 def run_if_due(kind: str, conn, schema: str, write: Callable[[], Any]) -> None:
-    """Run a read path's write at most once per (kind, database, schema) per
-    window, and never let it fail the read.
+    """Run maintenance at most once per (kind, database, schema) per
+    window, without failing the ticket operation that already committed.
 
     ``write`` returning exactly True means work remains (a full batch): the
     window re-arms so the next read continues instead of waiting it out.
@@ -53,7 +53,7 @@ def run_if_due(kind: str, conn, schema: str, write: Callable[[], Any]) -> None:
 
 
 def sweep_if_due(service, conn, schema: str) -> None:
-    """The read paths' stale sweep: throttled, and never allowed to fail the read."""
+    """The post-write stale sweep: throttled and isolated from its caller."""
     run_if_due("stale_sweep", conn, schema, lambda: service.archive_stale_tickets(conn, schema))
 
 
@@ -70,24 +70,24 @@ def archive_stale(conn, schema, ttl_seconds, *, clock):
             sql.SQL("""
             WITH archived AS (
                 UPDATE {schema}.tickets
-                SET archived_at = %s
+                SET archived_at = closed_at + %s
                 WHERE closed_at IS NOT NULL
                   AND closed_at < %s
                   AND archived_at IS NULL
                   AND status IN ({terminals})
-                RETURNING id
+                RETURNING id, archived_at
             )
             INSERT INTO {schema}.ticket_history
                 (ticket_id, field_name, old_value, new_value, changed_by, changed_at)
-            SELECT id, %s, NULL, %s, %s, %s FROM archived
+            SELECT id, %s, NULL, archived_at::text, %s, %s FROM archived
             RETURNING ticket_id
         """).format(
                 schema=sql.Identifier(schema),
                 terminals=sql.SQL(terminal_placeholders),
             ),
-            [now, cutoff]
+            [ttl_seconds, cutoff]
             + all_terminals
-            + ["archived_at", str(now), "system:auto_archive", now],
+            + ["archived_at", "system:auto_archive", now],
         )
         archived = len(cur.fetchall())
         if not archived:

@@ -18,6 +18,8 @@ from stompy_ticketing.board_view import BoardMixin, context_links_present
 from stompy_ticketing.duplicates import content_hash as duplicate_content_hash
 from stompy_ticketing.errors import InvalidTransitionError
 from stompy_ticketing.stale_archive import run_if_due, sweep_if_due
+from stompy_ticketing.read_queries import active_tickets
+from stompy_ticketing.write_maintenance import after_ticket_write
 
 from stompy_ticketing.models import (
     BatchItemResult,
@@ -398,6 +400,7 @@ class TicketService(ArchiveMixin, BoardMixin):
     The service does NOT manage connection lifecycle - the caller does.
     """
 
+    @after_ticket_write
     def create_ticket(
         self,
         conn: DBConnection,
@@ -547,6 +550,7 @@ class TicketService(ArchiveMixin, BoardMixin):
 
     MAX_APPEND_CHARS = 20_000
 
+    @after_ticket_write
     def append_description(
         self,
         conn: DBConnection,
@@ -607,6 +611,7 @@ class TicketService(ArchiveMixin, BoardMixin):
             conn.rollback()
             raise
 
+    @after_ticket_write
     def update_ticket(
         self,
         conn: DBConnection,
@@ -768,6 +773,7 @@ class TicketService(ArchiveMixin, BoardMixin):
             conn.rollback()
             raise
 
+    @after_ticket_write
     def transition_ticket(
         self,
         conn: DBConnection,
@@ -885,6 +891,7 @@ class TicketService(ArchiveMixin, BoardMixin):
             )
         return None, resolution
 
+    @after_ticket_write
     def close_ticket(
         self,
         conn: DBConnection,
@@ -1019,13 +1026,15 @@ class TicketService(ArchiveMixin, BoardMixin):
         lateral join.
         """
         cur = conn.cursor()
-        where = sql.SQL("WHERE archived_at IS NULL") if not include_archived else sql.SQL("")
+        active, params = active_tickets() if not include_archived else ("", [])
+        where = sql.SQL("WHERE " + active) if active else sql.SQL("")
         cur.execute(
             sql.SQL(
                 "SELECT tag, COUNT(*) as count"
                 " FROM {}.tickets, jsonb_array_elements_text(tags::jsonb) AS tag"
                 " {} GROUP BY tag ORDER BY count DESC, tag ASC"
             ).format(sql.Identifier(schema), where),
+            params,
         )
         return [{"tag": r["tag"], "count": r["count"]} for r in cur.fetchall()]
 
@@ -1081,93 +1090,12 @@ class TicketService(ArchiveMixin, BoardMixin):
         include_archived: bool = False,
         fields: str = "card",
     ) -> SearchResult:
-        """Full-text search tickets using tsvector with OR-based ranking.
+        """Full-text search with a NULL-vector fallback and logical archival."""
+        from stompy_ticketing.ticket_search import search_tickets
 
-        Rows are CARDS unless fields="full" (STOMPY-1923): no description
-        body, a bounded description_preview instead.
-
-        Uses OR logic between query terms so that partial matches are returned,
-        ranked by ts_rank (documents matching more terms rank higher).
-        Stemming is applied via the 'english' text search configuration.
-
-        Args:
-            conn: Database connection.
-            schema: PostgreSQL schema name.
-            query: Search query string.
-            type_filter: Filter by type.
-            status_filter: Filter by status.
-            limit: Max results.
-            include_archived: Include archived tickets (default False).
-
-        Returns:
-            Search results ranked by relevance.
-        """
-        sweep_if_due(self, conn, schema)  # throttled, never fails the read (3288)
-
-        # Lazy backfill for NULL tsvectors: only pre-trigger tickets are NULL,
-        # since the trigger fills every create and edit. Throttled; a full
-        # batch re-arms so a backlog drains one batch per search (3290).
-        run_if_due(
-            "tsvector_backfill", conn, schema,
-            lambda: self._backfill_null_tsvectors(conn, schema) >= self.TSVECTOR_BACKFILL_LIMIT,
-        )
-
-        cur = conn.cursor()
-        tsquery_param = self._build_or_tsquery_param(query)
-
-        use_fulltext = bool(tsquery_param)
-
-        where_clauses: List[str] = []
-        params: List[Any] = []
-
-        if use_fulltext:
-            where_clauses.append("content_tsvector @@ to_tsquery('english', %s)")
-            params.append(tsquery_param)
-
-        if not include_archived:
-            where_clauses.append("archived_at IS NULL")
-
-        if type_filter:
-            where_clauses.append("type = %s")
-            params.append(type_filter)
-
-        if status_filter:
-            where_clauses.append("status = %s")
-            params.append(status_filter)
-
-        where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-
-        if use_fulltext:
-            cur.execute(
-                sql.SQL("""
-                SELECT *, ts_rank(content_tsvector, to_tsquery('english', %s)) as rank
-                FROM {}.tickets
-                {}
-                ORDER BY rank DESC
-                LIMIT %s
-                """).format(sql.Identifier(schema), sql.SQL(where_sql)),
-                [tsquery_param] + params + [limit],
-            )
-        else:
-            cur.execute(
-                sql.SQL("""
-                SELECT *
-                FROM {}.tickets
-                {}
-                ORDER BY updated_at DESC
-                LIMIT %s
-                """).format(sql.Identifier(schema), sql.SQL(where_sql)),
-                params + [limit],
-            )
-        rows = cur.fetchall()
-        tickets = [self._row_to_response(r) for r in rows]
-        if fields != "full":
-            tickets = [self.to_card(t) for t in tickets]
-        return SearchResult(
-            tickets=tickets,
-            total=len(rows),
-            query=query,
-            include_archived=include_archived,
+        return search_tickets(
+            self, conn, schema, query, type_filter, status_filter,
+            limit, include_archived, fields,
         )
 
     # Card-excerpt length for board responses (chars). This bounds

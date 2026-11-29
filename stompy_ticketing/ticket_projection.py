@@ -16,6 +16,8 @@ def _json(value):
 
 
 def row_to_response(row):
+    from stompy_ticketing.read_queries import projected_archived_at
+
     return TicketResponse(
         id=row["id"],
         title=row["title"],
@@ -31,7 +33,7 @@ def row_to_response(row):
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
         closed_at=row.get("closed_at"),
-        archived_at=row.get("archived_at"),
+        archived_at=projected_archived_at(row),
         **live_claim_fields(row),
     )
 

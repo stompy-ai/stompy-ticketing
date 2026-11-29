@@ -7,6 +7,7 @@ from psycopg2 import sql
 from psycopg2.errors import InvalidRegularExpression, QueryCanceled
 
 from .models import TicketListFilters, TicketListResponse
+from .read_queries import active_tickets, search_match
 from .ticket_projection import list_card_projection, row_to_card
 
 
@@ -80,11 +81,7 @@ def _bound_list(conn):
 
 
 def list_tickets(service, conn, schema, filters, fields):
-    from .service import sweep_if_due
-
     try:
-        _bound_list(conn)
-        sweep_if_due(service, conn, schema)  # can commit/rollback, clearing SET LOCAL
         _bound_list(conn)
         return _list_rows(service, conn, schema, filters, fields)
     except QueryCanceled as exc:
@@ -110,7 +107,9 @@ def _list_rows(service, conn, schema, filters, fields):
     params: List[Any] = []
 
     if not filters.include_archived:
-        where_clauses.append("archived_at IS NULL")
+        active, active_params = active_tickets()
+        where_clauses.append(active)
+        params.extend(active_params)
 
     if filters.type:
         where_clauses.append("type = %s")
@@ -149,8 +148,12 @@ def _list_rows(service, conn, schema, filters, fields):
 
     if filters.search:
         tsquery_param = service._build_or_tsquery_param(filters.search)
-        where_clauses.append("content_tsvector @@ to_tsquery('english', %s)")
-        params.append(tsquery_param)
+        if tsquery_param:
+            match, match_params = search_match(tsquery_param)
+            where_clauses.append(match)
+            params.extend(match_params)
+        else:
+            where_clauses.append("FALSE")
 
     where_sql = ""
     if where_clauses:
@@ -173,7 +176,7 @@ def _list_rows(service, conn, schema, filters, fields):
                 WHEN 'low' THEN 3
                 ELSE 4
             END,
-            updated_at DESC
+            updated_at DESC, id DESC
         LIMIT %s OFFSET %s
         """).format(projection, sql.Identifier(schema), sql.SQL(where_sql)),
         select_params + params + [filters.limit, filters.offset],

@@ -19,7 +19,7 @@ _TICKETS = re.compile(r"FROM \w+\.tickets\b")
 
 def _is_ticket_read(text):
     """A read of the tickets table itself: not links, not the stale sweep."""
-    return bool(_TICKETS.search(text)) and "closed_at <" not in text
+    return bool(_TICKETS.search(text)) and text.lstrip().upper().startswith("SELECT")
 
 
 class FakeBoardCursor:

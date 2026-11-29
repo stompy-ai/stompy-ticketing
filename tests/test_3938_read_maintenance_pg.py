@@ -28,8 +28,8 @@ def native(monkeypatch, request):
     target = psycopg2.extensions.parse_dsn(DSN)
     assert target.get("host") in {"127.0.0.1", "localhost", "::1"}
     assert target.get("dbname") == "laddertest" or target.get("dbname", "").startswith("test_3938_")
-    # Deterministic infrastructure identity, distinct across parametrized cases.
-    schema = "astra_3938_" + hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]
+    # Process-local infrastructure identity keeps concurrent proof runs isolated.
+    schema = f"astra_3938_{os.getpid()}_" + hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]
     monkeypatch.setattr(service, "time", SimpleNamespace(time=lambda: FIXED_TIME))
 
     @contextmanager
@@ -205,7 +205,14 @@ async def test_native_include_archived_projects_the_same_deadline_as_physical_sw
     after = native.snapshot()
     assert after["tickets"][0]["archived_at"] == by_id[1]["archived_at"]
     assert after["tickets"][6]["archived_at"] == by_id[7]["archived_at"]
-    assert await read(native, door, operation, include_archived=True) == payload
+    observed = await read(native, door, operation, include_archived=True)
+    observed_rows = ([r for column in observed["columns"] for r in column["tickets"]]
+                     if operation == "board" else observed["tickets"])
+    assert observed == payload, {
+        "before_order": [r["id"] for r in rows],
+        "after_order": [r["id"] for r in observed_rows],
+        "different_values": [r["id"] for r in observed_rows if r != by_id[r["id"]]],
+    }
     assert native.snapshot() == after
 
 

@@ -4,8 +4,8 @@ The per-column limit is a row_number() window, the column counts come from
 one GROUP BY, and the row query names its columns. fields="card" (the agent
 doors) ships description_preview and no body; fields="full" (the host's web
 door, whose detail dialog renders the board row, STOMPY-1519) ships the body
-whole. The legacy stale-archive sweep runs through stale_archive.sweep_if_due,
-the throttle the board shares with ticket list and search.
+whole. Legacy archival is applied by the read query without persistent writes;
+the physical sweep runs only after successful ticket writes.
 
 Card links (also 3284): every full link row repeats source, target AND peer
 title, and a context-link row repeats the card's own title, so on a real
@@ -33,7 +33,8 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from psycopg2 import sql
 
 from stompy_ticketing.models import BoardColumn, BoardView, CardLink, CompactTicket
-from stompy_ticketing.stale_archive import SWEEP_INTERVAL_SECONDS, _database, sweep_if_due
+from stompy_ticketing.stale_archive import SWEEP_INTERVAL_SECONDS, _database
+from stompy_ticketing.read_queries import archive_conditions
 
 #: What row_to_response + the preview read (ticket_projection.py, leases.py).
 CARD_COLUMNS = (
@@ -174,13 +175,13 @@ class BoardMixin:
         if fields not in ("card", "full"):
             raise ValueError(f"fields must be 'card' or 'full', not {fields!r}")
 
-        sweep_if_due(self, conn, schema)
-
         cur = conn.cursor()
         conditions: List[str] = []
         params: List[Any] = []
+        active, archived, active_params = archive_conditions()
         if not include_archived:
-            conditions.append("archived_at IS NULL")
+            conditions.append(active)
+            params.extend(active_params)
         if type_filter:
             conditions.append("type = %s")
             params.append(type_filter)
@@ -207,8 +208,9 @@ class BoardMixin:
 
         cur.execute(
             sql.SQL(
-                "SELECT COUNT(*) as count FROM {} WHERE archived_at IS NOT NULL"
-            ).format(table),
+                "SELECT COUNT(*) as count FROM {} WHERE {}"
+            ).format(table, sql.SQL(archived)),
+            active_params,
         )
         row = cur.fetchone()  # COUNT(*) always has a row on Postgres; a stub may not
         archived_count = row["count"] if row else 0

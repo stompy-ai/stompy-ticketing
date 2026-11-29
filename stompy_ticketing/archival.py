@@ -6,6 +6,7 @@ from psycopg2 import sql
 
 from stompy_ticketing.models import BatchItemResult, BatchOperationResult
 from stompy_ticketing.ticket_projection import row_to_response
+from stompy_ticketing.read_queries import STALE_TTL_SECONDS
 
 
 class ArchiveRefused(ValueError):
@@ -123,7 +124,7 @@ def _single(conn, schema, ticket_id, changed_by, *, restoring, project=None):
 
 class ArchiveMixin:
     def archive_stale_tickets(
-        self, conn, schema: str, ttl_seconds: int = 1_209_600
+        self, conn, schema: str, ttl_seconds: int = STALE_TTL_SECONDS
     ) -> int:
         """Legacy no-id sweep; semantics unchanged by targeted archival."""
         from stompy_ticketing.stale_archive import archive_stale

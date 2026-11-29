@@ -302,9 +302,9 @@ class TestBug173BoardLinks:
         result = svc.board_view(conn, SCHEMA, view="compact")
 
         assert result.total == 1
-        # No link fetch: archive stale + column counts + main board only.
+        # No link fetch: counts + board; the read-path sweep fetch is gone (3938).
         assert not any("links" in t for t, _ in cur.executed)
-        assert cur.fetchall.call_count == 3
+        assert cur.fetchall.call_count == 2
 
 
 # --------------------------------------------------------------------------- #

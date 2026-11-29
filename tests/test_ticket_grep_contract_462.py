@@ -29,7 +29,7 @@ def test_all_list_queries_bind_the_same_title_predicate():
     for query, params in (call.args for call in calls):
         assert 'title COLLATE "C" ~ %s' in str(query)
         assert pattern not in str(query)
-        assert params[-3 if len(params) > 1 else 0] == glob_regex(pattern)
+        assert params[-3 if "LIMIT %s" in str(query) else -1] == glob_regex(pattern)
 
 
 def test_mcp_forwards_glob_and_retains_out_of_page_matches():
