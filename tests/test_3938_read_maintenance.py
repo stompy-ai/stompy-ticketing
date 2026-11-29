@@ -69,15 +69,16 @@ def test_direct_service_read_never_runs_maintenance(registered, operation):
     conn.commit.assert_not_called()
 
 
-def test_search_has_parameterized_plain_text_fallback_for_each_null_vector_term(registered):
+def test_search_has_parameterized_read_time_fallback_for_null_vectors(registered):
     _, _, backfill, conn, cur = registered
     TicketService().search_tickets(conn, "demo", "needle other", include_archived=True)
     query, params = cur.execute.call_args.args
     text = _sql_to_str(query)
     assert "content_tsvector IS NULL" in text, text
-    assert text.count("ILIKE %s") == 4, text
-    assert "title ILIKE" in text and "description ILIKE" in text
-    assert [p for p in params if p in ("%needle%", "%other%")] == ["%needle%"] * 2 + ["%other%"] * 2
+    assert text.count("to_tsquery('english', %s)") == 3, text
+    assert "to_tsvector('english'," in text and "title" in text and "description" in text
+    assert params == ["needle | other", "needle | other", "needle | other", 20]
+    assert "needle" not in text and "other" not in text
     assert "UPDATE" not in text
     backfill.assert_not_called()
 
