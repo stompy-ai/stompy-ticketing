@@ -271,3 +271,42 @@ async def test_native_null_vector_search_keeps_word_semantics_before_and_after_b
     maintained = native.snapshot()
     assert await search() == before
     assert native.snapshot() == maintained
+
+
+@pytest.mark.asyncio
+async def test_native_null_and_indexed_twins_rank_identically(native, monkeypatch):
+    # Insert the same document through the real trigger, leaving its twin NULL.
+    with native.connection(native.schema, require_write=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            sql.SQL(
+                "INSERT INTO {}.tickets(title,description,type,status,created_at,updated_at) "
+                "SELECT title,description,type,status,created_at,updated_at FROM {}.tickets "
+                "WHERE id=%s RETURNING id"
+            ).format(sql.Identifier(native.schema), sql.Identifier(native.schema)),
+            (2,),
+        )
+        indexed_id = cur.fetchone()["id"]
+    before = native.snapshot()
+    by_id = {row["id"]: row for row in before["tickets"]}
+    assert by_id[2]["content_tsvector"] is None
+    assert by_id[indexed_id]["content_tsvector"] is not None
+    for field in ("title", "description", "type", "status", "created_at", "updated_at"):
+        assert by_id[2][field] == by_id[indexed_id][field]
+
+    ranks = {}
+
+    class CapturingCursor(RealDictCursor):
+        def fetchall(self):
+            rows = super().fetchall()
+            if self.description and "rank" in {column.name for column in self.description}:
+                ranks.update({row["id"]: row["rank"] for row in rows})
+            return rows
+
+    # Observe ranks from the actual service SELECT, never a duplicate test query.
+    monkeypatch.setitem(native.snapshot.__globals__, "RealDictCursor", CapturingCursor)
+    for door in ("mcp", "rest"):
+        ranks.clear()
+        payload = await read(native, door, "search")
+        assert {2, indexed_id} <= {row["id"] for row in payload["tickets"]}
+        assert ranks[2] == ranks[indexed_id] > 0
+        assert native.snapshot() == before

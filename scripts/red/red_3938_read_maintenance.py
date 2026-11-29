@@ -45,6 +45,7 @@ NDETAIL = {N + "test_native_detail_projects_due_deadline_before_and_after_physic
 WORD = N + "test_native_null_vector_search_keeps_word_semantics_before_and_after_backfill"
 WPOS = {WORD + "[needles-expected0-" + door + "]" for door in ("mcp", "rest")}
 WNEG = {WORD + "[need-expected1-" + door + "]" for door in ("mcp", "rest")}
+TWIN = {N + "test_native_null_and_indexed_twins_rank_identically"}
 WRITES = {U + "test_successful_write_runs_both_throttled_maintenance_kinds[" + op + "]"
           for op in ("create", "append", "update", "move", "close")}
 WRITES |= {N + "test_native_successful_write_runs_physical_archive_and_backfill[" + door + "]"
@@ -61,7 +62,7 @@ def cuts():
     boarded = {U + "test_mcp_read_never_runs_archive_or_backfill[ticket_board-arguments2]",
                U + "test_direct_service_read_never_runs_maintenance[board]"} | NBOARD | IBOARD
     searched = {U + "test_mcp_read_never_runs_archive_or_backfill[ticket_search-arguments3]",
-                U + "test_direct_service_read_never_runs_maintenance[search]"} | NSEARCH | ISEARCH | WPOS | WNEG
+                U + "test_direct_service_read_never_runs_maintenance[search]"} | NSEARCH | ISEARCH | WPOS | WNEG | TWIN
     return [
         ("list_archives_on_read", "stompy_ticketing/ticket_listing.py",
          "        _bound_list(conn)\n        return _list_rows",
@@ -84,10 +85,10 @@ def cuts():
          'archived = "archived_at IS NOT NULL AND (true OR (" + stale + "))"', NBOARD | IBOARD),
         ("null_vector_match_disabled", "stompy_ticketing/read_queries.py",
          '"(content_tsvector IS NULL AND ("',
-         '"(content_tsvector IS NULL AND false AND ("', NSEARCH | ISEARCH | WPOS),
+         '"(content_tsvector IS NULL AND false AND ("', NSEARCH | ISEARCH | WPOS | TWIN),
         ("null_vector_rank_lost", "stompy_ticketing/ticket_search.py",
          "coalesce(title, '') || ' ' || coalesce(description, '')",
-         "''", NSEARCH | ISEARCH | WPOS),
+         "''", NSEARCH | ISEARCH | WPOS | TWIN),
         ("ttl_boundary_archived_early", "stompy_ticketing/read_queries.py",
          '"closed_at IS NOT NULL AND closed_at < %s "',
          '"closed_at IS NOT NULL AND closed_at <= %s "', NREADS | WPOS),
