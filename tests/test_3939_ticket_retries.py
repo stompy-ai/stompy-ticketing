@@ -59,6 +59,14 @@ async def test_control_search_without_session_refuses_before_database(search):
 
 
 @pytest.mark.asyncio
+async def test_control_session_resolution_error_refuses_before_database(search):
+    search.resolve.side_effect = ValueError("No project selected; pass project=")
+    payload = parse_tool_response(await search.manager._tool_manager.call_tool("ticket_search", {"query": "needle"}))
+    assert payload.get("error") and "No project selected" in payload.get("message", ""), payload
+    search.acquired.assert_not_called()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("explicit", ["missing", "unauthorized", "session_project"])
 async def test_control_explicit_project_is_never_replaced_by_session(search, explicit):
     payload = parse_tool_response(await search.manager._tool_manager.call_tool(
@@ -131,11 +139,19 @@ def test_control_real_move_still_commits_and_maintains(move):
     move.maintenance.assert_called_once_with(move.service, move.conn, "demo")
 
 
-@pytest.mark.asyncio
-async def test_terminal_bug_retry_does_not_notify_and_reports_current_previous_status(move):
-    move.cur.fetchone.return_value = _make_ticket_row(
+def test_park_retry_does_not_replace_existing_reason_or_revisit_date(move):
+    move.cur.fetchone.return_value = _make_ticket_row(status="parked", metadata='{"parked":{"reason":"original"}}')
+    result = move.service.transition_ticket(move.conn, "demo", 1, "parked", reason="retry", revisit_by="2027-01-01")
+    assert result.unchanged is True and result.metadata == {"parked": {"reason": "original"}}
+    move.conn.commit.assert_not_called()
+    move.maintenance.assert_not_called()
+
+
+async def bug_move(move, current_status):
+    row = _make_ticket_row(
         type="bug", status="resolved", metadata='{"reporter_email":"reporter@example.test"}'
     )
+    move.cur.fetchone.side_effect = [{**row, "status": current_status}, row]
     notify = Mock()
 
     @contextmanager
@@ -149,6 +165,22 @@ async def test_terminal_bug_retry_does_not_notify_and_reports_current_previous_s
     payload = parse_tool_response(await manager._tool_manager.call_tool("ticket", {
         "action": "move", "ticket_id": 1, "status": "resolved", "project": "demo",
     }))
+    return payload, notify
+
+
+@pytest.mark.asyncio
+async def test_control_real_terminal_bug_move_still_notifies_and_reports_transition(move):
+    payload, notify = await bug_move(move, "in_progress")
+    assert payload.get("action") == "transitioned" and "message" not in payload, payload
+    notify.assert_called_once_with(report={"id": 1, "title": "Test ticket", "user_email": "reporter@example.test"},
+                                   new_status="resolved")
+    move.conn.commit.assert_called_once()
+    move.maintenance.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_terminal_bug_retry_does_not_notify_and_reports_current_previous_status(move):
+    payload, notify = await bug_move(move, "resolved")
     assert payload.get("action") == "unchanged" and payload.get("message") == "already resolved", payload
     assert payload["ticket"]["previous_status"] == "resolved"
     notify.assert_not_called()

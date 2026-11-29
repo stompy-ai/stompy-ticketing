@@ -19,7 +19,8 @@ def after_ticket_write(fn):
     def wrapped(service, conn, schema, *args, **kwargs):
         result = fn(service, conn, schema, *args, **kwargs)
         if result is not None:
-            maintain(service, conn, schema)
+            if getattr(result, "unchanged", None) is not True:
+                maintain(service, conn, schema)
         return result
 
     return wrapped

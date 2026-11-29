@@ -802,20 +802,20 @@ class TicketService(ArchiveMixin, BoardMixin):
             InvalidTransitionError: If transition is not allowed.
             ParkArgumentError: Park without a reason / bad revisit_by.
         """
+        from stompy_ticketing.ticket_transition import read_current, unchanged_response
+
         cur = conn.cursor()
         try:
-            cur.execute(
-                sql.SQL("SELECT * FROM {}.tickets WHERE id = %s").format(
-                    sql.Identifier(schema)
-                ),
-                (ticket_id,),
-            )
-            current = cur.fetchone()
+            current = read_current(cur, schema, ticket_id)
             if not current:
                 return None
 
             ticket_type = current["type"]
             current_status = current["status"]
+
+            retry = unchanged_response(self, cur, schema, current, target_status)
+            if retry is not None:
+                return retry
 
             # Validate transition
             validate_transition(ticket_type, current_status, target_status)

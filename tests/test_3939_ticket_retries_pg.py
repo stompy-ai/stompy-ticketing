@@ -62,8 +62,12 @@ async def test_control_native_real_move_still_changes_status_and_records_history
     after = native.snapshot()
     assert after["tickets"][5]["status"] == "backlog"
     assert [(row["old_value"], row["new_value"]) for row in after["ticket_history"]
-            if row["id"] not in {r["id"] for r in native.before["ticket_history"]}] == [("in_progress", "backlog")]
+            if row["field_name"] == "status" and row["id"] not in {
+                r["id"] for r in native.before["ticket_history"]
+            }] == [("in_progress", "backlog")]
     native.maintenance.assert_called_once()
+    assert after["tickets"][6]["archived_at"] is not None
+    assert after["tickets"][0]["content_tsvector"] is not None
 
 
 @pytest.mark.parametrize("ticket_id,status", [(1, "parked"), (5, "resolved"), (6, "in_progress")])

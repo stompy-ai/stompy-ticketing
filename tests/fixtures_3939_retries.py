@@ -20,6 +20,7 @@ from psycopg2.extras import RealDictCursor
 from stompy_ticketing import api_routes, service
 from stompy_ticketing.mcp_tools import register_ticketing_tools
 from stompy_ticketing.schema import get_all_ticket_tables_sql
+from stompy_ticketing.write_maintenance import maintain
 
 FIXED_TIME = 1700000000.0
 DSN = os.environ.get("STOMPY_TICKETING_TEST_PG_DSN") or os.environ.get("TEST_DATABASE_URL")
@@ -34,7 +35,7 @@ def native(monkeypatch, request):
     assert target.get("dbname") == "laddertest" or target.get("dbname", "").startswith("test_3939_")
     schema = f"astra_3939_{os.getpid()}_" + hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]
     monkeypatch.setattr(service, "time", SimpleNamespace(time=lambda: FIXED_TIME))
-    maintenance, invalidated, notified = Mock(), Mock(), Mock()
+    maintenance, invalidated, notified = Mock(wraps=maintain), Mock(), Mock()
     monkeypatch.setattr("stompy_ticketing.write_maintenance.maintain", maintenance)
 
     @contextmanager
