@@ -15,6 +15,8 @@ Stompy internals.
 import time as _time
 from typing import Annotated, Any, Callable, List, Literal, Optional, Union
 
+from pydantic import Field
+
 from stompy_ticketing.arg_types import IdsArg, TagsArg  # STOMPY-3814
 from stompy_ticketing import duplicates
 from stompy_ticketing.move_answer import move_answer
@@ -228,68 +230,33 @@ def register_ticketing_tools(
 
     @mcp_instance.tool(title="Manage Tickets", annotations=WRITE)
     async def ticket(
-        action: Annotated[
-            Literal["create", "get", "update", "append", "move", "list", "list_tags", "close", "archive", "batch_archive", "unarchive", "batch_move", "batch_close", "claim", "release", "claim_next"],
-            "Operation to perform",
-        ],
-        title: Annotated[Optional[str], "Ticket title (create/update)"] = None,
-        description: Annotated[Optional[str], "Ticket description (create/update)"] = None,
-        type: Annotated[
-            Optional[Literal["task", "bug", "feature", "decision"]],
-            "Ticket type (default: task)",
-        ] = None,
-        priority: Annotated[
-            Optional[Literal["urgent", "high", "medium", "low", "none"]],
-            "Ticket priority (default: medium)",
-        ] = None,
-        status: Annotated[Optional[str], "Target status for move/batch_move, or filter for list"] = None,
-        assignee: Annotated[Optional[str], "Assignee name"] = None,
-        tags: Annotated[Optional[TagsArg], "Tags: a list or a comma-separated string"] = None,
-        ticket_id: Annotated[
-            Optional[Union[int, str]],
-            "Ticket ID (get/update/move/close/archive/unarchive): numeric (1311), prefixed "
-            "(STOMPY-1311), or the full ticket URL a human was sent",
-        ] = None,
-        ticket_ids: Annotated[
-            Optional[IdsArg],
-            "IDs as a list or comma-separated string (batch_move/batch_close/batch_archive); numeric or prefixed, all same project",
-        ] = None,
-        confirm: Annotated[bool, "batch_*: execute (default: preview only); update: allow description to REPLACE a non-empty one"] = False,
-        resolution: Annotated[
-            Optional[str],
-            "close/batch_close: a terminal status for the type "
-            "(task→done|cancelled, bug→resolved|wont_fix, "
-            "feature→shipped|rejected, decision→decided|deferred), OR free text: "
-            "the ticket then closes with the positive terminal (done/resolved/shipped/decided) "
-            "and the text is kept on it as the closing note."
-        ] = None,
-        limit: Annotated[Optional[PageInteger], "Max tickets for list (default 20, max 200; aggregate max 100)"] = None,
-        offset: Annotated[Optional[PageInteger], "Skip N tickets per project for list pagination"] = None,
-        include_archived: Annotated[bool, "Include archived tickets in list"] = False,
-        project: Annotated[Optional[str], "Project name"] = None,
-        grep: Annotated[Optional[str], "Filter list titles by fnmatch glob (max 200 characters, e.g. 'auth*')"] = None,
-        expected_updated_at: Annotated[
-            Optional[float],
-            "update only: optimistic guard — pass the updated_at you read; refused with CONFLICT if the ticket changed since (re-read and retry, or use append)",
-        ] = None,
-        reason: Annotated[
-            Optional[str],
-            "move/batch_move to status='parked' only: REQUIRED — why this is deliberately not now",
-        ] = None,
-        revisit_by: Annotated[
-            Optional[str],
-            "move/batch_move to status='parked' only: optional ISO date (YYYY-MM-DD) to look again",
-        ] = None,
-        fields: Annotated[
-            Optional[Literal["card", "full"]],
-            "list: 'card' (default) = id/title/type/status/priority/tags/assignee/description_preview; 'full' = whole records incl. description. get: 'card' = the same card plus description_chars, no body (default is the full record)",
-        ] = None,
-        agent_label: Annotated[str, "Caller-supplied agent label for leases; data, not account identity (max80)"] = "",
-        ttl_minutes: Annotated[int, "Lease duration for claim/claim_next (1..480, default60)"] = 60,
-        dry_run: Annotated[bool, "create only: return possible_duplicates, create nothing"] = False,
-        projects: Annotated[Optional[List[str]], "list only: 1..20 explicit project names/addresses; excludes project"] = None,
-        per_project_limit: Annotated[Optional[PageInteger], "Aggregate list only: rows per project (default20, 1..100)"] = None,
-        project_offset: Annotated[Optional[PageInteger], "Aggregate list only: project='*' discovery page offset"] = None,
+        action: Literal['create', 'get', 'update', 'append', 'move', 'list', 'list_tags', 'close', 'archive', 'batch_archive', 'unarchive', 'batch_move', 'batch_close', 'claim', 'release', 'claim_next'],
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+        type: Annotated[Optional[Literal['task', 'bug', 'feature', 'decision']], Field(description='create: defaults to task when omitted.')] = None,
+        priority: Annotated[Optional[Literal['urgent', 'high', 'medium', 'low', 'none']], Field(description='create: defaults to medium when omitted.')] = None,
+        status: Annotated[Optional[str], Field(description='Target status for move/batch_move; status filter for list.')] = None,
+        assignee: Optional[str] = None,
+        tags: Annotated[Optional[TagsArg], Field(description='A list of tags or a comma-separated string.')] = None,
+        ticket_id: Annotated[Optional[Union[int, str]], Field(description='Numeric ID, prefixed ID (PREFIX-123), or full ticket URL.')] = None,
+        ticket_ids: Annotated[Optional[IdsArg], Field(description='Batch IDs as a list or comma-separated string; numeric or prefixed, all from one project.')] = None,
+        confirm: Annotated[bool, Field(description='batch_*: execute instead of preview (default); update: allow description to REPLACE an existing body.')] = False,
+        resolution: Annotated[Optional[str], Field(description='close/batch_close: task done|cancelled; bug resolved|wont_fix; feature shipped|rejected; decision decided|deferred. Omit for first status; free text closes with first status and saves the note.')] = None,
+        limit: Annotated[Optional[PageInteger], Field(description='list: default 20, max 200; aggregate lists: 1-100 total tickets.')] = None,
+        offset: Annotated[Optional[PageInteger], Field(description='List rows to skip per project; default 0.')] = None,
+        include_archived: bool = False,
+        project: Optional[str] = None,
+        grep: Annotated[Optional[str], Field(description="Filter list titles by fnmatch glob (e.g. 'auth*'); max 200 characters.")] = None,
+        expected_updated_at: Annotated[Optional[float], Field(description='update: pass the updated_at you read to refuse stale writes with CONFLICT; omit to skip this guard. append is atomic.')] = None,
+        reason: Annotated[Optional[str], Field(description="Required when moving to status='parked'; why work is deferred.")] = None,
+        revisit_by: Annotated[Optional[str], Field(description='parked only: optional review date in YYYY-MM-DD format.')] = None,
+        fields: Annotated[Optional[Literal['card', 'full']], Field(description='list defaults to card previews; full includes bodies. get defaults to full; card excludes the body and adds description_chars.')] = None,
+        agent_label: Annotated[str, Field(description='Caller-supplied lease label, not account identity; max 80 characters.')] = "",
+        ttl_minutes: Annotated[int, Field(description='claim/claim_next: 1-480 minutes; default 60.')] = 60,
+        dry_run: Annotated[bool, Field(description='create: return possible duplicates without creating a ticket.')] = False,
+        projects: Annotated[Optional[List[str]], Field(description='list only: 1-20 explicit project names/addresses; cannot combine with project.')] = None,
+        per_project_limit: Annotated[Optional[PageInteger], Field(description='Aggregate list: 1-100 rows per project; default 20.')] = None,
+        project_offset: Annotated[Optional[PageInteger], Field(description="With project='*': discovery offset; omit for the first project page.")] = None,
     ) -> str:
         """Manage tickets. Use ticket_read for get/list/list_tags without write approval. Read actions remain compatible here. Pass project= on every call.
 
@@ -612,24 +579,14 @@ def register_ticketing_tools(
 
     @mcp_instance.tool(title="Manage Ticket Links", annotations=WRITE)
     async def ticket_link(
-        action: Annotated[
-            Literal["add", "remove", "list"],
-            "Operation to perform",
-        ],
-        ticket_id: Annotated[
-            Optional[Union[int, str]], "Source ticket ID (add/list): numeric or prefixed"
-        ] = None,
-        target_id: Annotated[
-            Optional[Union[int, str]], "Target ticket ID for ticket-to-ticket links (add): numeric or prefixed (same project)"
-        ] = None,
-        link_type: Annotated[
-            Optional[Literal["blocks", "parent", "related", "duplicate", "implements", "references", "updates"]],
-            "Relationship type (default: related)",
-        ] = None,
-        link_id: Annotated[Optional[int], "Link ID to remove (remove)"] = None,
-        project: Annotated[Optional[str], "Project name"] = None,
-        context_label: Annotated[Optional[str], "Context label for ticket↔context links (add/list)"] = None,
-        context_version: Annotated[Optional[str], "Context version (default: latest)"] = "latest",
+        action: Literal['add', 'remove', 'list'],
+        ticket_id: Annotated[Optional[Union[int, str]], Field(description='Source numeric or prefixed ticket ID, or full ticket URL.')] = None,
+        target_id: Annotated[Optional[Union[int, str]], Field(description='Target numeric or prefixed ticket ID, or ticket URL; must be in the same project.')] = None,
+        link_type: Annotated[Optional[Literal['blocks', 'parent', 'related', 'duplicate', 'implements', 'references', 'updates']], Field(description='Defaults to related when omitted.')] = None,
+        link_id: Optional[int] = None,
+        project: Optional[str] = None,
+        context_label: Optional[str] = None,
+        context_version: Optional[str] = "latest",
     ) -> str:
         """Link tickets to other tickets or to contexts. Pass project= on every call.
 
@@ -748,19 +705,13 @@ def register_ticketing_tools(
 
     @mcp_instance.tool(title="View Ticket Board", annotations=READ_ONLY)
     async def ticket_board(
-        view: Annotated[
-            Literal["kanban", "summary", "compact"],
-            "kanban=cards with description_preview (full text: ticket get); summary=counts only; compact=id+title+priority",
-        ] = "kanban",
-        type: Annotated[
-            Optional[Literal["task", "bug", "feature", "decision"]],
-            "Filter by ticket type",
-        ] = None,
-        status: Annotated[Optional[str], "Filter by specific status"] = None,
-        include_terminal: Annotated[bool, "Include terminal statuses (done, resolved, etc.) and parked"] = False,
-        include_archived: Annotated[bool, "Include archived tickets"] = False,
-        limit: Annotated[Optional[int], "Max tickets per column (default 10, 0=all)"] = None,
-        project: Annotated[Optional[str], "Project name"] = None,
+        view: Annotated[Literal['kanban', 'summary', 'compact'], Field(description='kanban: preview cards; summary: counts; compact: ID/title/priority. Use ticket_read get for full descriptions.')] = "kanban",
+        type: Optional[Literal['task', 'bug', 'feature', 'decision']] = None,
+        status: Optional[str] = None,
+        include_terminal: Annotated[bool, Field(description='Include terminal AND parked statuses; omitted excludes both.')] = False,
+        include_archived: bool = False,
+        limit: Annotated[Optional[int], Field(description='Max tickets per column; default 10, 0 means all.')] = None,
+        project: Optional[str] = None,
     ) -> str:
         """Ticket board grouped by status. Excludes terminal statuses (done, cancelled, resolved, wont_fix, shipped, rejected, decided, deferred) AND parked by default — pass include_terminal=true to show them."""
         project_check = check_project_func(project)
@@ -811,23 +762,17 @@ def register_ticketing_tools(
 
     @mcp_instance.tool(title="Search Tickets", annotations=READ_ONLY)
     async def ticket_search(
-        query: Annotated[str, "Search query string"],
-        type: Annotated[
-            Optional[Literal["task", "bug", "feature", "decision"]],
-            "Filter by ticket type",
-        ] = None,
-        status: Annotated[Optional[str], "Filter by status"] = None,
-        limit: Annotated[int, "Max results"] = 20,
-        include_archived: Annotated[bool, "Include archived tickets"] = False,
-        regex: Annotated[str, "Post-filter the RESULT SET by RE2 regex (case-insensitive; no look-around/backreferences) matched against each hit's title and description body. E.g. 'conflict.*false', 'MUST.*deploy'"] = "",
-        project: Annotated[Optional[str], "Project name; omit or '*' to search every project you can read"] = None,
-        fields: Annotated[
-            Optional[Literal["card", "full"]],
-            "'card' (default) = id/title/type/status/priority/tags/description_preview per hit; 'full' = whole records incl. description",
-        ] = None,
-        projects: Annotated[Optional[List[str]], "Explicit project names/addresses (1..20); cannot combine with project"] = None,
-        per_project_limit: Annotated[int, "Per-project result cap (1..100)"] = 20,
-        project_offset: Annotated[int, "Project-page offset for implicit all-project searches"] = 0,
+        query: str,
+        type: Optional[Literal['task', 'bug', 'feature', 'decision']] = None,
+        status: Optional[str] = None,
+        limit: int = 20,
+        include_archived: bool = False,
+        regex: Annotated[str, Field(description="RE2 post-filter on the result set's title and description (case-insensitive; no look-around or backreferences).")] = "",
+        project: Annotated[Optional[str], Field(description="Omit or use '*' for every readable project; requires host aggregate support.")] = None,
+        fields: Annotated[Optional[Literal['card', 'full']], Field(description='card previews by default; full includes description bodies.')] = None,
+        projects: Annotated[Optional[List[str]], Field(description='1-20 explicit project names/addresses; cannot combine with project.')] = None,
+        per_project_limit: Annotated[int, Field(description='Per-project result cap: 1-100.')] = 20,
+        project_offset: Annotated[int, Field(description='All-project discovery offset; omit for the first project page.')] = 0,
     ) -> str:
         """Full-text search (BM25) over tickets. Omit project to search every project you can read in bounded project pages; projects=[...] selects explicit scopes. The host applies per-project and total caps, and names skipped projects with their refusal. CARDS by default; fields='full' includes bodies. Archived tickets are excluded by default. regex narrows the result set by title/body match."""
         _sr_tok = None
