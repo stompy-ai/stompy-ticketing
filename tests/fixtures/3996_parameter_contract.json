@@ -1,0 +1,27 @@
+{
+  "ticket": {
+    "implementation": "f8dd8eed2074a1f89b9ec120c9da47048aef9dd5ed6484cf4aee6c677392b2ce",
+    "schema": "222edb45c4a8e0461a6419f6550c67b9558d7eddb85392af9d90e36bb2dbd34b",
+    "signature": "8805587e00886eca21a5c5a8bd52003274192b884c957b1665e9b2fcd2a8c88b"
+  },
+  "ticket_board": {
+    "implementation": "c0aac1c110929f277f07a6e1b4677707a7321910566b73fec1087c9b3cfcfe91",
+    "schema": "0e996455149134033b2a28b823b2ad7f8e1f7538588cb3dea091c18599bb75eb",
+    "signature": "f06665bbfacfeedb6cee6a365de02840fc7552a15fcc4e08795398b653d13b44"
+  },
+  "ticket_link": {
+    "implementation": "5264d34ecbd85b946413bde6860eff2fbbddf97e28aa54cc9ec3056a8ac2d85e",
+    "schema": "4618662cdabd0953b8cd6c93553e54f83fe5977855b3f52423d948524123f297",
+    "signature": "a506384ebae87a281ebb350d82074da6d79fcff7a8d0363536c3af8d26bc051f"
+  },
+  "ticket_read": {
+    "implementation": "cb2e4347b343e4d52fbfece177315e996e720cf5fbfa86aa2da5bbc8660f9502",
+    "schema": "ad61ed60be9edd4275b9e899c397befe908570ee5c926fdf09444c23389a1dba",
+    "signature": "f47db8c092b2284b09b169dca2b3a45eae4969f8f94b5ebf0a4ebc578e53a772"
+  },
+  "ticket_search": {
+    "implementation": "310d274480e8a00783c9a935c3c3f48e1c3a75ec5b2ac65b321fdf0d06e5c0a3",
+    "schema": "22b3599099c5792185c689c487c7f3a471e2b8cc066ef87335bdfdaa9950e3d9",
+    "signature": "51eee63502a8aafa44bf81f993a62d2ca7af22c9b1ad2d685c382bb8c8690eae"
+  }
+}
