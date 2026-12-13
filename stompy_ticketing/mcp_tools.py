@@ -580,19 +580,19 @@ def register_ticketing_tools(
     @mcp_instance.tool(title="Manage Ticket Links", annotations=WRITE)
     async def ticket_link(
         action: Literal['add', 'remove', 'list'],
-        ticket_id: Annotated[Optional[Union[int, str]], Field(description='Source numeric or prefixed ticket ID, or full ticket URL.')] = None,
-        target_id: Annotated[Optional[Union[int, str]], Field(description='Target numeric or prefixed ticket ID, or ticket URL; must be in the same project.')] = None,
-        link_type: Annotated[Optional[Literal['blocks', 'parent', 'related', 'duplicate', 'implements', 'references', 'updates', 'requires']], Field(description='Use requires for a context dependency, blocks only for a ticket. Defaults to related.')] = None,
+        ticket_id: Annotated[Optional[Union[int, str]], Field(description='Numeric or prefixed ID, or ticket URL.')] = None,
+        target_id: Annotated[Optional[Union[int, str]], Field(description='Same-project ID or ticket URL.')] = None,
+        link_type: Annotated[Optional[Literal['blocks', 'parent', 'related', 'duplicate', 'implements', 'references', 'updates', 'requires']], Field(description='Default related. Use requires for contexts.')] = None,
         link_id: Optional[int] = None,
         project: Optional[str] = None,
         context_label: Optional[str] = None,
-        context_version: Annotated[Optional[str], Field(description="Context only. Omit for latest or supply the exact stored version.")] = None,
+        context_version: Annotated[Optional[str], Field(description="Exact version or latest (default).")] = None,
     ) -> str:
         """Link tickets to other tickets or to contexts. Pass project= on every call.
 
-        Modes (determined by params):
-          ticket↔ticket: provide target_id (link_type: blocks/parent/related/duplicate)
-          ticket↔context: provide context_label (link_type: requires/implements/references/updates/related)
+        Choose one target:
+          ticket to ticket: target_id (link_type: blocks/parent/related/duplicate)
+          ticket to context: context_label (link_type: requires/implements/references/updates/related)
 
         Actions:
           add    → ticket_id + target_id or context_label

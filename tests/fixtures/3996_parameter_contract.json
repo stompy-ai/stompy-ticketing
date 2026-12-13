@@ -10,9 +10,9 @@
     "signature": "f06665bbfacfeedb6cee6a365de02840fc7552a15fcc4e08795398b653d13b44"
   },
   "ticket_link": {
-    "implementation": "5264d34ecbd85b946413bde6860eff2fbbddf97e28aa54cc9ec3056a8ac2d85e",
-    "schema": "4618662cdabd0953b8cd6c93553e54f83fe5977855b3f52423d948524123f297",
-    "signature": "a506384ebae87a281ebb350d82074da6d79fcff7a8d0363536c3af8d26bc051f"
+    "implementation": "f023c283863e03f9dd30e3d327cca476bbba37d09666880115404dbc044daa19",
+    "schema": "b95de55455e812567c65f60bd5c0e328dcc342de606852837a0168a2e371cbfc",
+    "signature": "657e05a5effd581957ad40ceb5cba0087789a3ad16aef743bbfe5ce07cbf5021"
   },
   "ticket_read": {
     "implementation": "cb2e4347b343e4d52fbfece177315e996e720cf5fbfa86aa2da5bbc8660f9502",
