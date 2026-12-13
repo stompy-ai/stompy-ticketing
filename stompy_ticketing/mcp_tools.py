@@ -582,17 +582,17 @@ def register_ticketing_tools(
         action: Literal['add', 'remove', 'list'],
         ticket_id: Annotated[Optional[Union[int, str]], Field(description='Source numeric or prefixed ticket ID, or full ticket URL.')] = None,
         target_id: Annotated[Optional[Union[int, str]], Field(description='Target numeric or prefixed ticket ID, or ticket URL; must be in the same project.')] = None,
-        link_type: Annotated[Optional[Literal['blocks', 'parent', 'related', 'duplicate', 'implements', 'references', 'updates']], Field(description='Defaults to related when omitted.')] = None,
+        link_type: Annotated[Optional[Literal['blocks', 'parent', 'related', 'duplicate', 'implements', 'references', 'updates', 'requires']], Field(description='Use requires for a context dependency, blocks only for a ticket. Defaults to related.')] = None,
         link_id: Optional[int] = None,
         project: Optional[str] = None,
         context_label: Optional[str] = None,
-        context_version: Optional[str] = "latest",
+        context_version: Annotated[Optional[str], Field(description="Context only. Omit for latest or supply the exact stored version.")] = None,
     ) -> str:
         """Link tickets to other tickets or to contexts. Pass project= on every call.
 
         Modes (determined by params):
           ticket↔ticket: provide target_id (link_type: blocks/parent/related/duplicate)
-          ticket↔context: provide context_label (link_type: implements/references/updates/related)
+          ticket↔context: provide context_label (link_type: requires/implements/references/updates/related)
 
         Actions:
           add    → ticket_id + target_id or context_label
@@ -629,37 +629,27 @@ def register_ticketing_tools(
                 schema = _get_schema(project_name)
 
                 if action == "add":
-                    if context_label:
-                        # Ticket-to-context link
-                        if not ticket_id:
-                            return mcp_error('TICKET_ID_REQUIRED', 'ticket_id is required for context link add')
-                        # Validate link_type for context links
-                        ctx_link_types = {e.value for e in ContextLinkType}
-                        effective_link_type = link_type or "related"
-                        if effective_link_type not in ctx_link_types:
-                            effective_link_type = "related"
-                        data = ContextLinkCreate(
-                            context_label=context_label,
-                            context_version=context_version or "latest",
-                            link_type=ContextLinkType(effective_link_type),
-                        )
+                    if not ticket_id:
+                        return mcp_error('TICKET_ID_REQUIRED', 'ticket_id is required for link add')
+                    if (target_id is None) == (context_label is None):
+                        return mcp_error('INVALID_ARGUMENT', 'Provide exactly one of target_id or context_label.')
+                    kind = "related" if link_type is None else link_type
+                    if context_label is not None:
+                        if kind not in {e.value for e in ContextLinkType}:
+                            return mcp_error('INVALID_ARGUMENT', f"Invalid context link_type {kind!r}. Use requires for a dependency.")
+                        version = "latest" if context_version is None else context_version
+                        if not context_label.strip() or not version.strip():
+                            return mcp_error('INVALID_ARGUMENT', 'context_label and context_version must be nonblank.')
+                        data = ContextLinkCreate(context_label=context_label, context_version=version, link_type=kind)
                         result = service.add_context_link(conn, schema, ticket_id, data)
                         return _safe_json({"status": "linked", "context_link": result.model_dump()})
-                    else:
-                        # Ticket-to-ticket link
-                        if not ticket_id or not target_id:
-                            return mcp_error('TICKET_ID_REQUIRED', 'ticket_id and target_id are required for ticket link add')
-                        # Validate link_type for ticket links
-                        ticket_link_types = {e.value for e in LinkType}
-                        effective_link_type = link_type or "related"
-                        if effective_link_type not in ticket_link_types:
-                            effective_link_type = "related"
-                        data = TicketLinkCreate(
-                            target_id=target_id,
-                            link_type=LinkType(effective_link_type),
-                        )
-                        result = service.add_link(conn, schema, ticket_id, data)
-                        return _safe_json({"status": "linked", "link": result.model_dump()})
+                    if context_version is not None:
+                        return mcp_error('INVALID_ARGUMENT', 'context_version requires context_label.')
+                    if kind not in {e.value for e in LinkType}:
+                        return mcp_error('INVALID_ARGUMENT', f"Invalid ticket link_type {kind!r}. Use blocks for a dependency.")
+                    data = TicketLinkCreate(target_id=target_id, link_type=kind)
+                    result = service.add_link(conn, schema, ticket_id, data)
+                    return _safe_json({"status": "linked", "link": result.model_dump()})
 
                 elif action == "remove":
                     if not link_id:

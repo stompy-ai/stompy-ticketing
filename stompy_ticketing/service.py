@@ -1673,19 +1673,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         """
         rows = self.list_links(conn, schema, ticket_id)
         for c in self.list_context_links_for_ticket(conn, schema, ticket_id):
-            rows.append(
-                TicketLinkResponse(
-                    id=c.id,
-                    kind="context",
-                    ticket_id=c.ticket_id,
-                    context_label=c.context_label,
-                    context_version=c.context_version,
-                    link_type=c.link_type,
-                    created_at=c.created_at,
-                    direction="outgoing",
-                    relation=c.link_type,
-                )
-            )
+            rows.append(TicketLinkResponse.from_context(c))
         return rows
 
     # --- Context link methods --- #
