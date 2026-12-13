@@ -20,6 +20,7 @@ from stompy_ticketing.models import (
     BatchMoveRequest,
     BatchOperationResult,
     BoardView,
+    ContextLinkCreate,
     SearchResult,
     TicketLinkCreate,
     TicketLinkResponse,
@@ -332,12 +333,15 @@ async def transition_ticket(name: str, ticket_id: int, body: TicketTransition):
 
 
 @router.post("/{ticket_id}/links", response_model=TicketLinkResponse, status_code=status.HTTP_201_CREATED)
-async def add_link(name: str, ticket_id: int, body: TicketLinkCreate):
-    """Add a link between two tickets."""
+async def add_link(name: str, ticket_id: int, body: TicketLinkCreate | ContextLinkCreate):
+    """Link to one target_id (ticket) or context_label (requires, latest or pinned)."""
     _require_db()
     schema = _get_schema(name)
     with _get_db_for_project(name, require_write=True) as conn:
         try:
+            if isinstance(body, ContextLinkCreate):
+                link = _service.add_context_link(conn, schema, ticket_id, body)
+                return redact_payload(TicketLinkResponse.from_context(link))
             return redact_payload(_service.add_link(conn, schema, ticket_id, body))
         except LinkRefusedError as e:
             raise HTTPException(status_code=422, detail=f"{e.code}: {e}")

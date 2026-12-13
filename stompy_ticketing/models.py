@@ -34,6 +34,7 @@ class LinkType(str, Enum):
 
 
 class ContextLinkType(str, Enum):
+    requires = "requires"
     implements = "implements"
     references = "references"
     updates = "updates"
@@ -81,13 +82,15 @@ class TicketTransition(BaseModel):
 
 
 class TicketLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     target_id: int
     link_type: LinkType = LinkType.related
 
 
 class ContextLinkCreate(BaseModel):
-    context_label: str
-    context_version: str = "latest"
+    model_config = ConfigDict(extra="forbid")
+    context_label: str = Field(pattern=r"\S")
+    context_version: str = Field(default="latest", pattern=r"\S")
     link_type: ContextLinkType = ContextLinkType.related
 
 
@@ -146,6 +149,15 @@ class TicketHistoryEntry(BaseModel):
 
 
 class TicketLinkResponse(BaseModel):
+    @classmethod
+    def from_context(cls, link: "ContextLinkResponse") -> "TicketLinkResponse":
+        return cls(
+            kind="context", direction="outgoing", relation=link.link_type,
+            id=link.id, ticket_id=link.ticket_id, context_label=link.context_label,
+            context_version=link.context_version, link_type=link.link_type,
+            created_at=link.created_at,
+        )
+
     id: int
     # "ticket" (ticket_links row) | "context" (ticket_context_links row; the
     # REST list adds these, source_id/target_id/peer_* are null for them).
