@@ -14,12 +14,13 @@ def _now():
 
 
 class LeaseRefused(ValueError):
-    def __init__(self, code, reason, message, row=None):
+    def __init__(self, code, reason, message, row=None, *, details=None):
         super().__init__(message)
         self.code, self.reason, self.row = code, reason, row
+        self.details = details or {}
 
     def payload(self):
-        result = {"error": self.code, "message": str(self)}
+        result = {**self.details, "error": self.code, "message": str(self)}
         if self.row and self.code == "LEASE_HELD":
             result.update(
                 claimed_by=self.row["claimed_by"],
@@ -62,24 +63,46 @@ def _row(cur, schema, ticket_id):
     return cur.fetchone()
 
 
+def _not_claimable(row):
+    # service imports the lease projection, so load the workflow at refusal time.
+    from stompy_ticketing.service import STATE_MACHINES, find_transition_path
+
+    kind, status, ticket_id = row["type"], row["status"], row["id"]
+    transitions = STATE_MACHINES.get(kind, {}).get("transitions", {})
+    eligible = [s for s in CLAIM_STATUSES if s in transitions]
+    archived = row.get("archived_at") is not None
+    message = f"Ticket #{ticket_id} is in {status}."
+    if eligible:
+        message += f" Claim works from {', '.join(eligible)}."
+
+    steps = [f"ticket unarchive {ticket_id}"] if archived else []
+    if status not in CLAIM_STATUSES:
+        paths = (find_transition_path(kind, status, target) for target in eligible)
+        path = min(filter(None, paths), key=len, default=[])
+        steps.extend(f"ticket move {ticket_id} --status {target}" for target in path)
+    elif not archived:
+        message += " Ticket changed during claim; re-read and retry."
+    if steps:
+        message += " Before claiming, run " + " then ".join(steps) + "."
+
+    return LeaseRefused(
+        "LEASE_NOT_CLAIMABLE",
+        "not_claimable_status",
+        message,
+        details={"current_status": status, "claimable_statuses": eligible},
+    )
+
+
 def _refuse(row, now):
     if not row:
         raise LeaseRefused("LEASE_NOT_FOUND", "not_found", "Ticket not found")
     if row["status"] not in CLAIM_STATUSES or row.get("archived_at") is not None:
-        raise LeaseRefused(
-            "LEASE_NOT_CLAIMABLE",
-            "not_claimable_status",
-            "Ticket is not in a claimable work status",
-        )
+        raise _not_claimable(row)
     if live_claim_fields(row, now=now):
         raise LeaseRefused(
             "LEASE_HELD", "held", "Ticket has a live lease held by another agent", row
         )
-    raise LeaseRefused(
-        "LEASE_NOT_CLAIMABLE",
-        "not_claimable_status",
-        "Ticket changed during claim; re-read and retry",
-    )
+    raise _not_claimable(row)
 
 
 def claim(conn, schema, ticket_id, holder, ttl_minutes=60, *, now=None):
