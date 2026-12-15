@@ -1,4 +1,4 @@
-"""Revert the service and MCP decisions independently against local PostgreSQL."""
+"""Revert the service, MCP and REST decisions independently against local PostgreSQL."""
 
 import os
 import shutil
@@ -23,6 +23,12 @@ for module, before, after, expected in [
         "return None if actor == GUARDIAN_ACTOR else actor",
         "return actor",
         "test_mcp_cannot_claim_guardian",
+    ),
+    (
+        "api_routes",
+        "return None if actor == GUARDIAN_ACTOR else actor",
+        "return actor",
+        "test_rest_cannot_claim_guardian",
     ),
 ]:
     with tempfile.TemporaryDirectory() as tmp:
@@ -57,6 +63,7 @@ for module, before, after, expected in [
         assert {c.get("name") for c in cases} == {
             "test_guardian_direct_create",
             "test_mcp_cannot_claim_guardian",
+            "test_rest_cannot_claim_guardian",
             *(
                 f"test_unrecognized_writer[{name}]"
                 for name in ("system:client_error", "ivory-guardian ", "anonymous", "None")

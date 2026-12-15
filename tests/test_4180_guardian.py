@@ -43,3 +43,19 @@ async def test_mcp_cannot_claim_guardian(audit):
     assert "ACTOR_REQUIRED" in str(result), result
     assert not audit.query("SELECT id FROM tickets WHERE id>3")
     assert not audit.events()
+
+
+def test_rest_cannot_claim_guardian(audit):
+    audit.actor = "ivory-guardian"
+    path = "/projects/demo/tickets/2"
+    refused = audit.client.post(path + "/links", json={"target_id": 3, "link_type": "blocks"})
+    assert refused.status_code == 403 and "ACTOR_REQUIRED" in refused.text
+    assert not audit.events()
+    assert not audit.query("SELECT id FROM ticket_links WHERE source_id=2 AND target_id=3")
+
+    # PUT accepts missing actors. Its history exposes a spoof even if the
+    # numeric link check independently rejects the same name.
+    response = audit.client.put(path, json={"title": "updated"})
+    assert response.status_code == 200, response.text
+    (event,) = audit.events()
+    assert (event["ticket_id"], event["field_name"], event["changed_by"]) == (2, "title", None)

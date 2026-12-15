@@ -381,7 +381,7 @@ class TicketService(ArchiveMixin, BoardMixin):
             Created ticket response.
         """
         # Ivory Guardian calls the service directly with its fixed writer name.
-        # MCP strips this reserved name. All other writers need a numeric ID.
+        # MCP and REST strip this reserved name. All other writers need a numeric ID.
         if changed_by != GUARDIAN_ACTOR:
             changed_by = require_actor(changed_by)
         ticket_type = data.type.value
