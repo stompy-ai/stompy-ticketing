@@ -399,7 +399,7 @@ def delete_project_ticket(name: str, ticket_id: int, confirm: bool = False,
 
 
 @router.get("/{ticket_id}/history")
-def project_ticket_history(name: str, ticket_id: int, limit: int = 50, offset: int = 0):
+def project_ticket_history(name: str, ticket_id: int, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
     """Owner/admin audit lookup by ID, including deleted tickets."""
     from stompy_ticketing.ticket_audit import AuditRefusal, read_history
 

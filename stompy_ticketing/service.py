@@ -471,7 +471,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         "this ticket has no links" (STOMPY-3492). Those doors read links BEFORE
         writing (a move or an update changes none), so a failed read refuses with
         nothing written instead of failing a committed write. transition/close
-        skip links: they run once per step in close walks and batch moves."""
+        skip links: they run once per ticket in batch moves."""
         cur = conn.cursor()
         links = self._get_links_for_ticket(cur, schema, ticket_id)
         # A schema predating migration 32 has no context links; a failed
@@ -1243,7 +1243,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         changed_by: Optional[str] = None,
         resolution: Optional[str] = None,
     ) -> BatchOperationResult:
-        """Close multiple tickets, auto-walking intermediate states.
+        """Close each ticket directly at its terminal status.
 
         Each changed item records one direct transition. Two-phase: preview/confirm.
 
