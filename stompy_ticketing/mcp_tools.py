@@ -593,7 +593,7 @@ def register_ticketing_tools(
                 ],
             )
         except InvalidTransitionError as e:
-            return mcp_error("INVALID_TRANSITION", str(e), {"error_type": "InvalidTransition", "allowed_next": getattr(e, "allowed_next", []), "next": ("Choose a terminal resolution from allowed_next" if action == "close" else "Choose any listed status for this ticket type")})
+            return mcp_error("INVALID_TRANSITION", str(e), {"error_type": "InvalidTransition", "allowed_next": getattr(e, "allowed_next", []), "next": ("Choose a terminal resolution from allowed_next" if action == "close" else "Choose any listed status for this ticket type, or use close for its default terminal")})
         except ValueError as e:
             return mcp_error('INVALID_ARGUMENT', str(e), {'error_type': 'ValueError'})
         except Exception as e:

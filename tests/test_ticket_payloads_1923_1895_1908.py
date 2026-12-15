@@ -163,29 +163,23 @@ class TestRefusalNamesThePath:
         assert find_transition_path("bug", "resolved", "in_progress") == ["triage", "confirmed", "in_progress"]
         assert find_transition_path("task", "done", "nowhere") is None
 
-    def test_refusal_to_a_reachable_terminal_names_the_path_and_close(self):
-        with pytest.raises(InvalidTransitionError) as exc:
-            validate_transition("bug", "triage", "resolved")
-        msg = str(exc.value)
-        assert "confirmed → in_progress → resolved" in msg
-        assert "action='close'" in msg and "resolution='resolved'" in msg
+    def test_direct_terminal_keeps_the_suggested_path(self):
+        assert validate_transition("bug", "triage", "resolved")
+        assert find_transition_path("bug", "triage", "resolved") == ["confirmed", "in_progress", "resolved"]
 
-    def test_refusal_to_a_reachable_non_terminal_names_the_path_only(self):
-        with pytest.raises(InvalidTransitionError) as exc:
-            validate_transition("bug", "triage", "in_progress")
-        msg = str(exc.value)
-        assert "confirmed → in_progress" in msg
-        assert "action='close'" not in msg
+    def test_direct_non_terminal_keeps_the_suggested_path(self):
+        assert validate_transition("bug", "triage", "in_progress")
+        assert find_transition_path("bug", "triage", "in_progress") == ["confirmed", "in_progress"]
 
-    def test_refusal_from_a_terminal_names_the_reopen_path(self):
-        with pytest.raises(InvalidTransitionError) as exc:
-            validate_transition("task", "done", "in_progress")
-        assert "backlog → in_progress" in str(exc.value)
+    def test_direct_reopen_keeps_the_suggested_path(self):
+        assert validate_transition("task", "done", "in_progress")
+        assert find_transition_path("task", "done", "in_progress") == ["backlog", "in_progress"]
 
     def test_refusal_to_an_unreachable_target_says_so(self):
         with pytest.raises(InvalidTransitionError) as exc:
             validate_transition("task", "done", "nowhere")
-        assert "not reachable" in str(exc.value)
+        assert "nowhere" in str(exc.value)
+        assert "Valid statuses: backlog, in_progress, done, cancelled, parked" in str(exc.value)
 
 
 # --------------------------------------------------------------------------- #

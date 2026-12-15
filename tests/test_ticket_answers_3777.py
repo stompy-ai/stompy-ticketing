@@ -88,17 +88,17 @@ def test_missing_title_uses_house_refusal_shape():
 
 def test_invalid_transition_carries_allowed_next_as_data():
     try:
-        validate_transition("bug", "triage", "resolved")
+        validate_transition("bug", "triage", "shipped")
     except InvalidTransitionError as exc:
         refusal = exc
     service = MagicMock()
     service.transition_ticket.side_effect = refusal
     tools, _ = _register(mock_svc=service)
     result = decode(
-        _run(tools["ticket"](action="move", ticket_id=7, status="resolved"))
+        _run(tools["ticket"](action="move", ticket_id=7, status="shipped"))
     )
     assert result["success"] is False and result["error"] == "INVALID_TRANSITION"
-    assert result["allowed_next"] == ["confirmed", "wont_fix", "parked"]
+    assert result["allowed_next"] == ["triage", "confirmed", "in_progress", "resolved", "wont_fix", "parked"]
     assert "close" in result["next"]
 
 

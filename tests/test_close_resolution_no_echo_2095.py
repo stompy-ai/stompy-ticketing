@@ -103,7 +103,9 @@ def test_a_note_too_long_to_keep_refuses_before_anything_changes():
 
 def test_batch_close_with_a_note_closes_each_and_keeps_the_note():
     svc = _svc("resolved")
-    conn = _conn({"type": "bug", "status": "triage"}, {"type": "task", "status": "backlog"})
+    bug = {"type": "bug", "status": "triage"}
+    task = {"type": "task", "status": "backlog"}
+    conn = _conn(bug, bug, task, task)  # batch and locked close read per item
     result = svc.batch_close(conn, SCHEMA, [1, 2], resolution=NOTE, confirm=True, changed_by="51")
     assert result.succeeded == 2 and result.failed == 0
     assert [r.new_status for r in result.results] == ["resolved", "done"]

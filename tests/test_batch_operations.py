@@ -140,8 +140,8 @@ class TestBatchTransition:
         cur.fetchone.side_effect = [
             # Ticket 1: backlog -> in_progress (valid)
             {"type": "task", "status": "backlog"},
-            # Ticket 2: done -> in_progress (invalid - done is terminal)
-            {"type": "task", "status": "done"},
+            # Ticket 2: in_progress is not a decision status
+            {"type": "decision", "status": "decided"},
         ]
 
         result = svc.batch_transition(conn, SCHEMA, [1, 2], "in_progress")
@@ -196,7 +196,7 @@ class TestBatchTransition:
 
         cur.fetchone.side_effect = [
             {"type": "task", "status": "backlog"},      # valid: backlog -> in_progress
-            {"type": "bug", "status": "triage"},         # invalid: triage -> in_progress
+            {"type": "decision", "status": "open"},     # invalid for this type
             {"type": "feature", "status": "approved"},   # valid: approved -> in_progress
         ]
 
@@ -204,7 +204,7 @@ class TestBatchTransition:
 
         assert result.succeeded == 2
         assert result.failed == 1
-        assert result.results[1].success is False  # bug triage -> in_progress invalid
+        assert result.results[1].success is False  # decision open -> in_progress invalid
 
 
 # --------------------------------------------------------------------------- #

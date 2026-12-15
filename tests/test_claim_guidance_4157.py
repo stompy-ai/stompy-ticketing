@@ -30,7 +30,7 @@ def refused(kind, status, **fields):
     [
         ("task", "done", ["backlog", "in_progress"], ["backlog"]),
         ("bug", "triage", ["confirmed", "in_progress"], ["confirmed"]),
-        ("bug", "resolved", ["confirmed", "in_progress"], ["triage", "confirmed"]),
+        ("bug", "resolved", ["confirmed", "in_progress"], ["confirmed"]),
         ("feature", "proposed", ["approved", "in_progress"], ["approved"]),
         ("decision", "deferred", ["open"], ["open"]),
     ],

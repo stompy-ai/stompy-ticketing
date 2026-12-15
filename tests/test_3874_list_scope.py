@@ -108,4 +108,4 @@ async def test_registered_schema_explains_explicit_scope_and_keeps_annotations(r
     assert {"projects", "per_project_limit", "project_offset"} <= tool.inputSchema["properties"].keys()
     assert "explicit" in tool.description.lower() and "skipped" in tool.description.lower()
     assert tool.annotations.readOnlyHint is (registered.tool == "ticket_read")
-    assert tool.annotations.destructiveHint is False
+    assert tool.annotations.destructiveHint is (registered.tool == "ticket")

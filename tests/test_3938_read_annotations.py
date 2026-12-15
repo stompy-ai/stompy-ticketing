@@ -21,6 +21,7 @@ POLICIES = {
     "ticket_read": True,
 }
 WRITES = (
+    "delete",
     "append",
     "archive",
     "batch_archive",
@@ -93,7 +94,7 @@ async def test_tools_list_declares_each_reviewed_policy(
     tool = tools[name]
     assert tool.title and tool.annotations is not None, tool
     assert tool.annotations.readOnlyHint is read_only
-    assert tool.annotations.destructiveHint is False
+    assert tool.annotations.destructiveHint is (name == "ticket")
 
 
 @pytest.mark.asyncio
@@ -130,6 +131,8 @@ async def test_read_schema_exposes_only_the_three_compatible_read_actions(
         "claim",
         "release",
         "claim_next",
+        "delete",
+        "history",
     }
 
 
@@ -191,7 +194,7 @@ async def test_read_facade_refuses_every_mutator_before_project_or_database(
 
 
 def test_host_supplied_annotation_objects_are_used_without_copying() -> None:
-    read_only, write = object(), object()
+    read_only, write, destructive = object(), object(), object()
     policies = {}
 
     class Recorder:
@@ -209,10 +212,11 @@ def test_host_supplied_annotation_objects_are_used_without_copying() -> None:
         get_project_func=Mock(),
         read_only_annotations=read_only,
         write_annotations=write,
+        destructive_annotations=destructive,
     )
     assert set(policies) == set(POLICIES)
     assert all(
-        policies[name] is (read_only if is_read else write)
+        policies[name] is (read_only if is_read else destructive if name == "ticket" else write)
         for name, is_read in POLICIES.items()
     )
 
