@@ -35,6 +35,8 @@ def register_plugin(
     write_annotations: Optional[Any] = None,
     search_tickets_func: Optional[Callable] = None,
     list_tickets_func: Optional[Callable] = None,
+    history_access_func: Optional[Callable] = None,
+    destructive_annotations: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """One-call plugin registration.
 
@@ -79,11 +81,14 @@ def register_plugin(
         notify_resolution_func=notify_resolution_func,
         resolve_prefix_func=resolve_prefix_func,
         get_prefix_func=get_prefix_func,
+        history_access_func=history_access_func,
         actor_func=actor_func,
         display_actors_func=display_actors_func,
+        cache_invalidator_func=cache_invalidator_func,
         stamp_urls_func=stamp_urls_func,
         read_only_annotations=read_only_annotations,
         write_annotations=write_annotations,
+        destructive_annotations=destructive_annotations,
         search_tickets_func=search_tickets_func,
         list_tickets_func=list_tickets_func,
     )
@@ -94,6 +99,7 @@ def register_plugin(
         get_db_func=get_db_func,
         resolve_schema_func=resolve_schema_func,
         cache_invalidator_func=cache_invalidator_func,
+        history_access_func=history_access_func,
         actor_func=actor_func,  # 2380: REST stamps the same identity as MCP
     )
     api_router.include_router(router)

@@ -107,7 +107,7 @@ class LinkRefusedError(ValueError):
 
 
 # PARKED (STOMPY-1746): "deliberately not now". Reachable from every
-# pre-work status of every type and reopenable to those same statuses in
+# status of every type and reopenable to any type-valid status in
 # ONE step. Deliberately NOT terminal — closed_at stays NULL and the stale
 # sweep never archives it — but board views hide it with the terminals so
 # the queue stays a queue. Entering it requires a reason (transition_ticket).
@@ -122,7 +122,7 @@ class ParkArgumentError(InvalidTransitionError):
     pass
 
 
-# Each type maps to: initial status, terminal statuses, and allowed transitions
+# Each type defines an initial status, terminal statuses and suggested next steps.
 STATE_MACHINES: Dict[str, Dict[str, Any]] = {
     "task": {
         "initial": "backlog",
@@ -296,60 +296,20 @@ def validate_transition(
     target_status: str,
     raise_on_invalid: bool = True,
 ) -> bool:
-    """Validate a status transition against the state machine.
-
-    Args:
-        ticket_type: The ticket type (task, bug, feature, decision).
-        current_status: Current status of the ticket.
-        target_status: Desired target status.
-        raise_on_invalid: If True, raise InvalidTransitionError; otherwise return False.
-
-    Returns:
-        True if transition is valid.
-
-    Raises:
-        InvalidTransitionError: If transition is invalid and raise_on_invalid=True.
-        ValueError: If ticket_type is unknown.
-    """
-    if ticket_type not in STATE_MACHINES:
-        raise ValueError(f"Unknown ticket type: {ticket_type}")
-
-    sm = STATE_MACHINES[ticket_type]
-    transitions = sm["transitions"]
-
-    if current_status not in transitions:
-        if raise_on_invalid:
-            raise InvalidTransitionError(
-                f"'{current_status}' is not a valid status for type '{ticket_type}'. "
-                f"Valid statuses: {list(transitions.keys())}", allowed_next=list(transitions.keys())
-            )
-        return False
-
-    allowed = transitions[current_status]
-    if target_status not in allowed:
-        if raise_on_invalid:
-            # STOMPY-1895: the error teaches the PATH, not just the next hop —
-            # otherwise an agent learns the graph one refusal per state.
-            path = find_transition_path(ticket_type, current_status, target_status)
-            if path:
-                hint = f" Path: {' → '.join(path)}."
-                if target_status in sm["terminal"]:
-                    hint += (
-                        f" action='close' with resolution='{target_status}' walks it in one call."
-                    )
-            else:
-                hint = f" '{target_status}' is not reachable from '{current_status}'."
-            raise InvalidTransitionError(
-                f"Cannot transition {ticket_type} from '{current_status}' to "
-                f"'{target_status}'. Allowed next: {allowed}.{hint}", allowed_next=allowed
-            )
-        return False
-
-    return True
+    """The graph suggests a workflow. Only the type vocabulary constrains a move."""
+    valid = get_all_statuses(ticket_type)
+    if target_status in valid:
+        return True
+    if raise_on_invalid:
+        raise InvalidTransitionError(
+            f"Cannot transition {ticket_type} to '{target_status}'. "
+            f"Valid statuses: {', '.join(valid)}.", allowed_next=valid
+        )
+    return False
 
 
 def find_transition_path(ticket_type: str, current_status: str, target_status: str) -> Optional[List[str]]:
-    """Shortest legal path from current_status to target_status (BFS over the
+    """Suggested path from current_status to target_status (BFS over the
     type's transitions), excluding the start; None when unreachable."""
     from collections import deque
 
@@ -511,7 +471,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         "this ticket has no links" (STOMPY-3492). Those doors read links BEFORE
         writing (a move or an update changes none), so a failed read refuses with
         nothing written instead of failing a committed write. transition/close
-        skip links: they run once per step in close walks and batch moves."""
+        skip links: they run once per ticket in batch moves."""
         cur = conn.cursor()
         links = self._get_links_for_ticket(cur, schema, ticket_id)
         # A schema predating migration 32 has no context links; a failed
@@ -678,6 +638,7 @@ class TicketService(ArchiveMixin, BoardMixin):
                 history_entries.append(("description", current.get("description"), data.description))
 
             if data.type is not None and data.type.value != current["type"]:
+                validate_transition(data.type.value, current["status"], current["status"])
                 updates["type"] = data.type.value
                 history_entries.append(("type", current["type"], data.type.value))
 
@@ -710,6 +671,10 @@ class TicketService(ArchiveMixin, BoardMixin):
             set_clauses.append("updated_at = %s")
             values = list(updates.values()) + [now, ticket_id]
             where = "WHERE id = %s"
+            if "type" in updates:
+                # A concurrent move must not invalidate our vocabulary check.
+                where += " AND status = %s"
+                values.append(current["status"])
             if expected_updated_at is not None:
                 # atomic compare-and-swap: the row must still be the one the
                 # caller read — exact equality, enforced by the database
@@ -900,7 +865,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         changed_by: Optional[str] = None,
         resolution: Optional[str] = None,
     ) -> Optional[TicketResponse]:
-        """Close a ticket by walking it to a terminal status.
+        """Close a ticket directly at a terminal status.
 
         Prefers the positive terminal (resolved, done, shipped, decided)
         unless a specific resolution is given.
@@ -918,7 +883,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         """
         cur = conn.cursor()
         cur.execute(
-            sql.SQL("SELECT type, status FROM {}.tickets WHERE id = %s").format(
+            sql.SQL("SELECT type, status FROM {}.tickets WHERE id = %s FOR UPDATE").format(
                 sql.Identifier(schema)
             ),
             (ticket_id,),
@@ -937,27 +902,11 @@ class TicketService(ArchiveMixin, BoardMixin):
 
         target, note = self._split_resolution(resolution, ticket_type, terminals)
 
-        # Find path to terminal (prefers positive terminal by default)
-        path = self._find_close_path(ticket_type, current_status, target)
-        if not path:
-            sm = STATE_MACHINES[ticket_type]
-            allowed = sm["transitions"].get(current_status, [])
-            raise InvalidTransitionError(
-                f"Cannot close {ticket_type} from '{current_status}'. "
-                f"No path to terminal status. "
-                f"Allowed transitions: {allowed}"
-            )
+        from stompy_ticketing.ticket_transition import apply_close
 
-        # Walk the path
-        result = None
-        for step_status in path:
-            result = self.transition_ticket(conn, schema, ticket_id, step_status, changed_by)
-        if note and result is not None:
-            # The answer is the ticket as it stands AFTER the note (STOMPY-3692).
-            result = self.append_description(
-                conn, schema, ticket_id, _closing_note_text(note, path[-1]), changed_by=changed_by
-            ) or result
-        return result
+        final = target or POSITIVE_TERMINALS[ticket_type]
+        return apply_close(self, conn, schema, ticket_id, final, changed_by,
+                           _closing_note_text(note, final) if note else None)
 
     def list_tickets(
         self,
@@ -1225,7 +1174,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         for tid in ticket_ids:
             cur = conn.cursor()
             cur.execute(
-                sql.SQL("SELECT type, status FROM {}.tickets WHERE id = %s").format(
+                sql.SQL("SELECT type, status FROM {}.tickets WHERE id = %s" + (" FOR UPDATE" if confirm else "")).format(
                     sql.Identifier(schema)
                 ),
                 (tid,),
@@ -1242,14 +1191,11 @@ class TicketService(ArchiveMixin, BoardMixin):
             old_status = row["status"]
             ticket_type = row["type"]
 
-            # Check if transition is valid
-            if not validate_transition(ticket_type, old_status, target_status, raise_on_invalid=False):
-                sm = STATE_MACHINES.get(ticket_type, {})
-                allowed = sm.get("transitions", {}).get(old_status, [])
+            try:
+                validate_transition(ticket_type, old_status, target_status)
+            except InvalidTransitionError as error:
                 results.append(BatchItemResult(
-                    ticket_id=tid, success=False,
-                    old_status=old_status,
-                    error=f"Cannot transition {ticket_type} from '{old_status}' to '{target_status}'. Allowed: {allowed}",
+                    ticket_id=tid, success=False, old_status=old_status, error=str(error),
                 ))
                 failed += 1
                 continue
@@ -1297,10 +1243,9 @@ class TicketService(ArchiveMixin, BoardMixin):
         changed_by: Optional[str] = None,
         resolution: Optional[str] = None,
     ) -> BatchOperationResult:
-        """Close multiple tickets, auto-walking intermediate states.
+        """Close each ticket directly at its terminal status.
 
-        For each ticket, finds a path to a terminal status via repeated
-        transition_ticket() calls. Two-phase: preview/confirm.
+        Each changed item records one direct transition. Two-phase: preview/confirm.
 
         Prefers positive terminal (resolved, done, shipped) by default.
         Pass resolution to override (e.g. "wont_fix", "cancelled").
@@ -1337,7 +1282,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         for tid in ticket_ids:
             cur = conn.cursor()
             cur.execute(
-                sql.SQL("SELECT type, status FROM {}.tickets WHERE id = %s").format(
+                sql.SQL("SELECT type, status FROM {}.tickets WHERE id = %s" + (" FOR UPDATE" if confirm else "")).format(
                     sql.Identifier(schema)
                 ),
                 (tid,),
@@ -1375,28 +1320,15 @@ class TicketService(ArchiveMixin, BoardMixin):
                 failed += 1
                 continue
 
-            # Find path to terminal via BFS-like walk
-            path = self._find_close_path(ticket_type, current_status, target)
-            if not path:
-                results.append(BatchItemResult(
-                    ticket_id=tid, success=False,
-                    old_status=current_status,
-                    error=f"No path to terminal from '{current_status}' for {ticket_type}",
-                ))
-                failed += 1
-                continue
-
-            final_status = path[-1]
-
+            final_status = target or POSITIVE_TERMINALS[ticket_type]
             if confirm:
                 try:
-                    for step_status in path:
-                        self.transition_ticket(conn, schema, tid, step_status, changed_by)
                     if note:
-                        self.append_description(
-                            conn, schema, tid, _closing_note_text(note, final_status),
-                            changed_by=changed_by,
-                        )
+                        # close_ticket owns the note and transition as one unit,
+                        # including the host's nested batch savepoint.
+                        self.close_ticket(conn, schema, tid, changed_by, resolution)
+                    else:
+                        self.transition_ticket(conn, schema, tid, final_status, changed_by)
                     results.append(BatchItemResult(
                         ticket_id=tid, success=True,
                         old_status=current_status, new_status=final_status,
@@ -1431,62 +1363,14 @@ class TicketService(ArchiveMixin, BoardMixin):
         current_status: str,
         target_terminal: Optional[str] = None,
     ) -> Optional[List[str]]:
-        """Find shortest path from current_status to a terminal status.
-
-        Uses BFS over the state machine transitions. When no target is
-        specified, prefers the positive terminal (e.g. resolved > wont_fix).
-
-        Args:
-            ticket_type: The ticket type.
-            current_status: Current status.
-            target_terminal: Specific terminal to reach. If None, uses the
-                positive default from POSITIVE_TERMINALS.
-
-        Returns:
-            List of statuses to transition through (not including current),
-            or None if no path exists.
-        """
-        sm = STATE_MACHINES.get(ticket_type)
-        if not sm:
+        """Compatibility for old hosts classifying parked unit reactivation."""
+        if ticket_type not in STATE_MACHINES:
             return None
-
-        terminals = set(sm["terminal"])
-        transitions = sm["transitions"]
-
-        # Determine which terminal to target
-        preferred = target_terminal or POSITIVE_TERMINALS.get(ticket_type)
-
-        # Already at a terminal status — no transitions needed
-        if current_status in terminals:
+        terminals = get_terminal_statuses(ticket_type)
+        target = target_terminal or POSITIVE_TERMINALS[ticket_type]
+        if target not in terminals:
             return None
-
-        # Strategy: find path to preferred terminal first; fall back to any
-        from collections import deque
-
-        def _bfs_to(target_set: set) -> Optional[list]:
-            queue: deque = deque()
-            queue.append((current_status, []))
-            visited = {current_status}
-            while queue:
-                status, path = queue.popleft()
-                for next_status in transitions.get(status, []):
-                    if next_status in visited:
-                        continue
-                    new_path = path + [next_status]
-                    if next_status in target_set:
-                        return new_path
-                    visited.add(next_status)
-                    queue.append((next_status, new_path))
-            return None
-
-        # Try preferred terminal first
-        if preferred and preferred in terminals:
-            path = _bfs_to({preferred})
-            if path:
-                return path
-
-        # Fall back to shortest path to any terminal
-        return _bfs_to(terminals)
+        return None if current_status in terminals else [target]
 
     # --- Link operations --- #
 

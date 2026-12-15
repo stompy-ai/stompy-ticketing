@@ -50,6 +50,7 @@ _get_db_for_project: Optional[Callable] = None
 _resolve_schema: Optional[Callable] = None
 _on_ticket_write: Optional[Callable] = None
 _actor_func: Optional[Callable] = None
+_history_access: Optional[Callable] = None
 
 
 def configure_routes(
@@ -57,6 +58,7 @@ def configure_routes(
     resolve_schema_func: Optional[Callable] = None,
     cache_invalidator_func: Optional[Callable] = None,
     actor_func: Optional[Callable] = None,
+    history_access_func: Optional[Callable] = None,
 ) -> None:
     """Configure the router with database access functions.
 
@@ -77,6 +79,8 @@ def configure_routes(
     _get_db_for_project = get_db_func
     _resolve_schema = resolve_schema_func
     _on_ticket_write = cache_invalidator_func
+    global _history_access
+    _history_access = history_access_func
     _actor_func = actor_func
 
 
@@ -214,7 +218,7 @@ async def batch_close(name: str, body: BatchCloseRequest):
     """Close multiple tickets in one call.
 
     Two-phase: default is preview (confirm=false), set confirm=true to execute.
-    Walks each ticket through intermediate state transitions to reach terminal status.
+    Closes each ticket directly in its terminal status.
     Max 50 tickets per call.
     """
     _require_db()
@@ -270,6 +274,8 @@ async def update_ticket(name: str, ticket_id: int, body: TicketUpdate):
         links = _service.read_links(conn, schema, ticket_id)  # STOMPY-3492: before the write
         try:
             result = _service.update_ticket(conn, schema, ticket_id, body, changed_by=_actor())
+        except InvalidTransitionError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except TicketService.DescriptionWouldReplace as w:
             # STOMPY-2394: the MCP door's refusal; this door opts in with "confirm": true in the body
             raise HTTPException(
@@ -304,7 +310,7 @@ async def update_ticket(name: str, ticket_id: int, body: TicketUpdate):
 
 @router.post("/{ticket_id}/move", response_model=TicketResponse)
 async def transition_ticket(name: str, ticket_id: int, body: TicketTransition):
-    """Transition a ticket to a new status via the state machine."""
+    """Transition a ticket to a new status to any valid status for its type."""
     _require_db()
     schema = _get_schema(name)
     with _get_db_for_project(name, require_write=True) as conn:
@@ -372,3 +378,35 @@ async def remove_link(name: str, ticket_id: int, link_id: int):
         ) or _service.remove_context_link(conn, schema, link_id, ticket_id=ticket_id)
         if not removed:
             raise HTTPException(status_code=404, detail=f"Link {link_id} not found")
+
+
+@router.delete("/{ticket_id}")
+def delete_project_ticket(name: str, ticket_id: int, confirm: bool = False,
+                          expected_updated_at: Optional[float] = None):
+    """Preview removal, or explicitly confirm and retain an owner/admin audit record."""
+    from stompy_ticketing.ticket_audit import AuditRefusal, delete_ticket
+
+    _require_db()
+    try:
+        with _get_db_for_project(name, require_write=True) as conn:
+            result = delete_ticket(conn, _get_schema(name), ticket_id, actor=_actor(),
+                                   confirm=confirm, expected_updated_at=expected_updated_at)
+    except AuditRefusal as exc:
+        raise HTTPException(exc.status, detail={"error":exc.code,"message":str(exc)}) from exc
+    if confirm:
+        _invalidate_ticket_cache(name)
+    return result
+
+
+@router.get("/{ticket_id}/history")
+def project_ticket_history(name: str, ticket_id: int, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    """Owner/admin audit lookup by ID, including deleted tickets."""
+    from stompy_ticketing.ticket_audit import AuditRefusal, read_history
+
+    _require_db()
+    try:
+        with _get_db_for_project(name, require_write=False) as conn:
+            return read_history(conn, _get_schema(name), ticket_id, project=name,
+                                authorize=_history_access, limit=limit, offset=offset)
+    except AuditRefusal as exc:
+        raise HTTPException(exc.status, detail={"error":exc.code,"message":str(exc)}) from exc

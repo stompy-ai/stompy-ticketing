@@ -65,7 +65,7 @@ def _row(cur, schema, ticket_id):
 
 def _not_claimable(row):
     # service imports the lease projection, so load the workflow at refusal time.
-    from stompy_ticketing.service import STATE_MACHINES, find_transition_path
+    from stompy_ticketing.service import STATE_MACHINES
 
     kind, status, ticket_id = row["type"], row["status"], row["id"]
     transitions = STATE_MACHINES.get(kind, {}).get("transitions", {})
@@ -77,9 +77,8 @@ def _not_claimable(row):
 
     steps = [f"ticket unarchive {ticket_id}"] if archived else []
     if status not in CLAIM_STATUSES:
-        paths = (find_transition_path(kind, status, target) for target in eligible)
-        path = min(filter(None, paths), key=len, default=[])
-        steps.extend(f"ticket move {ticket_id} --status {target}" for target in path)
+        if eligible:
+            steps.append(f"ticket move {ticket_id} --status {eligible[0]}")
     elif not archived:
         message += " Ticket changed during claim; re-read and retry."
     if steps:

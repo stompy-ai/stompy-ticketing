@@ -16,7 +16,6 @@ import pytest
 
 from stompy_ticketing.service import (
     STATE_MACHINES,
-    InvalidTransitionError,
     TicketService,
     find_transition_path,
     validate_transition,
@@ -73,11 +72,10 @@ def test_task_in_progress_to_terminal_is_still_one_step():
     assert find_transition_path("bug", "in_progress", "resolved") == ["resolved"]
 
 
-def test_in_progress_park_names_the_path_through_the_step_back():
-    """in_progress still cannot park directly; the refusal now teaches the way."""
+def test_in_progress_park_keeps_the_suggested_step_back():
+    """Parking directly preserves the suggested path."""
     assert find_transition_path("task", "in_progress", "parked") == ["backlog", "parked"]
-    with pytest.raises(InvalidTransitionError, match="Path: backlog → parked"):
-        validate_transition("task", "in_progress", "parked")
+    assert validate_transition("task", "in_progress", "parked")
 
 
 @patch("stompy_ticketing.service.time")

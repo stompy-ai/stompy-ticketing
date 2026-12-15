@@ -6,8 +6,8 @@
 # an action in neither set acquires as WRITE, never silently as read.
 # The existing contract pins disjointness and totality against tool Literals.
 TICKET_WRITE_ACTIONS = frozenset(
-    {"create", "update", "append", "move", "close", "archive", "batch_archive", "unarchive", "batch_move", "batch_close", "claim", "release", "claim_next"}
+    {"create", "update", "append", "move", "close", "archive", "batch_archive", "unarchive", "batch_move", "batch_close", "claim", "release", "claim_next", "delete"}
 )
-TICKET_READ_ACTIONS = frozenset({"get", "list", "list_tags"})
+TICKET_READ_ACTIONS = frozenset({"get", "list", "list_tags", "history"})
 TICKET_LINK_WRITE_ACTIONS = frozenset({"add", "remove"})
 TICKET_LINK_READ_ACTIONS = frozenset({"list"})

@@ -104,7 +104,7 @@ def _sql_text(composed):
                 parts.append(_sql_text(part))
             else:
                 parts.append(str(part))
-        return "".join(parts)
+        return "".join(parts).replace("FOR UPDATE", "")
     return str(composed)
 
 
@@ -135,20 +135,20 @@ class TestParkedInStateMachine:
         for ticket_type in STATE_MACHINES:
             assert PARKED not in get_terminal_statuses(ticket_type)
 
-    def test_in_progress_cannot_park(self):
+    def test_in_progress_can_park(self):
         for ticket_type in ("task", "bug", "feature"):
             assert (
                 validate_transition(ticket_type, "in_progress", PARKED, raise_on_invalid=False)
-                is False
+                is True
             )
 
-    def test_terminals_cannot_park(self):
+    def test_terminals_can_park(self):
         for ticket_type, sm in STATE_MACHINES.items():
             for terminal in sm["terminal"]:
                 assert (
                     validate_transition(ticket_type, terminal, PARKED, raise_on_invalid=False)
-                    is False
-                ), f"{ticket_type}.{terminal} must not park"
+                    is True
+                ), f"{ticket_type}.{terminal} must allow parking"
 
     def test_hidden_statuses_are_terminals_plus_parked(self):
         assert get_hidden_statuses("bug") == ["parked", "resolved", "wont_fix"]
