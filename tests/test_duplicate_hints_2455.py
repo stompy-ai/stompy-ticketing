@@ -38,7 +38,7 @@ def test_content_hash_is_the_one_formula_create_writes():
     conn, cur = _mock_conn_and_cursor(fetchone_value=_make_ticket_row())
     with patch("stompy_ticketing.service.time") as t:
         t.time.return_value = FIXED_TIME
-        TicketService().create_ticket(conn, "proj", TicketCreate(title="Title", description="Body"))
+        TicketService().create_ticket(conn, "proj", TicketCreate(title="Title", description="Body"), changed_by="107")
     created = next(c for c in cur.execute.call_args_list
                    if "INSERT INTO" in str(c.args[0]) and "created_by" in str(c.args[0]))
     assert expected in created.args[1]

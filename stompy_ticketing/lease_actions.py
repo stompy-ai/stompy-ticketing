@@ -35,7 +35,9 @@ def run_action(
     ttl_minutes=60,
     assignee=None,
 ):
-    holder = leases.holder_identity(actor, agent_label)
+    from stompy_ticketing.history import require_actor
+
+    holder = leases.holder_identity(require_actor(actor), agent_label)
     try:
         if action == "claim":
             row, via = leases.claim(conn, schema, ticket_id, holder, ttl_minutes)

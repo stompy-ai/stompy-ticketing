@@ -111,7 +111,7 @@ def test_successful_write_runs_both_throttled_maintenance_kinds(registered, oper
     cur.fetchone.return_value = _make_ticket_row()
     service = TicketService()
     if operation == "create":
-        result = service.create_ticket(conn, "demo", TicketCreate(title="3938 write"))
+        result = service.create_ticket(conn, "demo", TicketCreate(title="3938 write"), changed_by="107")
     elif operation == "append":
         result = service.append_description(conn, "demo", 1, "3938 append")
     elif operation == "update":

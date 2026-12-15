@@ -47,7 +47,7 @@ def _make_mock_mcp():
     return mock
 
 
-def _register(mock_svc=None, db_factory=None):
+def _register(mock_svc=None, db_factory=None, *, actor_func=None):
     """Register tools and return them.
 
     db_factory: optional callable(call_index) -> conn yielded by ctx mgr.
@@ -75,14 +75,14 @@ def _register(mock_svc=None, db_factory=None):
                 mcp_instance=mcp,
                 get_db_func=db_ctx,
                 check_project_func=check_project,
-                get_project_func=get_project,
+                get_project_func=get_project, actor_func=actor_func,
             )
     else:
         register_ticketing_tools(
             mcp_instance=mcp,
             get_db_func=db_ctx,
             check_project_func=check_project,
-            get_project_func=get_project,
+            get_project_func=get_project, actor_func=actor_func,
         )
 
     return mcp._registered_tools, call_count
@@ -146,7 +146,7 @@ class TestBug168AlreadyLinkedErrorType:
 
         try:
             svc.add_link(
-                conn, SCHEMA, source_id=1,
+                conn, SCHEMA, source_id=1, changed_by="107",
                 data=TicketLinkCreate(target_id=2, link_type=LinkType.related),
             )
         except LinkAlreadyExistsError as e:

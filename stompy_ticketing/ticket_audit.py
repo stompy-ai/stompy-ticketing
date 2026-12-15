@@ -137,7 +137,7 @@ def read_history(conn, schema, ticket_id, *, project, authorize, limit=None, off
     if not snap:
         _missing()
     ticket = dict(snap["ticket"])
-    for private in ("content_tsvector", "claimed_by", "content_hash"):
+    for private in ("content_tsvector", "claimed_by", "claimed_at", "claimed_until", "content_hash"):
         ticket.pop(private, None)
     ticket["created_by"] = safe_actor(ticket.get("created_by"))
     out.update(ticket=ticket, version=snap["version"], offset=offset)

@@ -15,16 +15,27 @@ from tests.tool_response import parse_tool_response
 
 @pytest.fixture
 def links(monkeypatch):
+    return _links(monkeypatch)
+
+
+@pytest.fixture
+def authenticated_links(monkeypatch):
+    return _links(monkeypatch, actor_func=lambda: "107")
+
+
+def _links(monkeypatch, actor_func=None):
     svc = MagicMock()
-    svc.add_context_link.side_effect = lambda conn, schema, tid, data: ContextLinkResponse(
+    svc.add_context_link.side_effect = lambda conn, schema, tid, data, *, changed_by: ContextLinkResponse(
         id=7, ticket_id=tid, **data.model_dump(mode="json")
     )
-    svc.add_link.side_effect = lambda conn, schema, tid, data: TicketLinkResponse(
+    svc.add_link.side_effect = lambda conn, schema, tid, data, *, changed_by: TicketLinkResponse(
         id=8, source_id=tid, **data.model_dump(mode="json")
     )
     monkeypatch.setattr(api_routes, "_service", svc)
     monkeypatch.setattr(api_routes, "_get_db_for_project", lambda *a, **k: nullcontext(None))
-    tools, _ = _register(mock_svc=svc)
+    if actor_func:
+        monkeypatch.setattr(api_routes, "_actor_func", actor_func)
+    tools, _ = _register(mock_svc=svc, actor_func=actor_func)
     app = FastAPI()
     app.include_router(api_routes.router)
 
@@ -41,8 +52,8 @@ def links(monkeypatch):
 
 @pytest.mark.parametrize("door", ["mcp", "rest"])
 @pytest.mark.parametrize("version", [None, "v1.10"])
-async def test_requires_keeps_the_pin(links, door, version):
-    svc, add = links
+async def test_requires_keeps_the_pin(authenticated_links, door, version):
+    svc, add = authenticated_links
     pin = {} if version is None else {"context_version": version}
     result = await add(door, context_label="rules", link_type="requires", **pin)
     data = svc.add_context_link.call_args.args[-1]
@@ -89,8 +100,8 @@ async def test_invalid_target_never_writes(links, door, bad):
 
 
 @pytest.mark.parametrize("door", ["mcp", "rest"])
-async def test_ticket_blocks_and_untyped_context_stay_distinct(links, door):
-    svc, add = links
+async def test_ticket_blocks_and_untyped_context_stay_distinct(authenticated_links, door):
+    svc, add = authenticated_links
     await add(door, target_id=2, link_type="blocks")
     assert svc.add_link.call_args.args[-1].link_type.value == "blocks"
     await add(door, context_label="rules")

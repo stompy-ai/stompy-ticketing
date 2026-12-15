@@ -4,7 +4,7 @@ One core (TicketService.add_link), three doors: service, MCP, REST.
 """
 
 from contextlib import contextmanager
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -53,8 +53,8 @@ def _conn(reverse_exists=False):
     return conn
 
 
-def _add(conn, src, tgt, lt):
-    return TicketService().add_link(conn, "s", src, TicketLinkCreate(target_id=tgt, link_type=lt))
+def _add(conn, src, tgt, lt, *, actor=None):
+    return TicketService().add_link(conn, "s", src, TicketLinkCreate(target_id=tgt, link_type=lt), changed_by=actor)
 
 
 def test_service_refuses_self_link_2871():
@@ -68,7 +68,7 @@ def test_service_refuses_self_link_2871():
 def test_service_refuses_blocks_two_cycle_naming_both_ids_2871():
     conn = _conn(reverse_exists=True)
     with pytest.raises(LinkRefusedError) as e:
-        _add(conn, 2, 1, LinkType.blocks)
+        _add(conn, 2, 1, LinkType.blocks, actor="107")
     assert e.value.code == "LINK_CYCLE"
     assert "#1" in str(e.value) and "#2" in str(e.value)
     assert not conn.cursor.return_value.inserted
@@ -76,7 +76,7 @@ def test_service_refuses_blocks_two_cycle_naming_both_ids_2871():
 
 def test_service_allows_blocks_without_reverse_2871():
     conn = _conn(reverse_exists=False)
-    assert _add(conn, 2, 1, LinkType.blocks).id == 5
+    assert _add(conn, 2, 1, LinkType.blocks, actor="107").id == 5
 
 
 def test_link_refused_is_value_error_2871():
@@ -91,7 +91,7 @@ def test_link_refused_is_value_error_2871():
     ],
 )
 def test_mcp_refusal_is_a_client_refusal_with_code_2871(args, code):
-    tools, _ = _register(db_factory=lambda n: _conn(reverse_exists=True))
+    tools, _ = _register(actor_func=(lambda: "107") if code == "LINK_CYCLE" else None, db_factory=lambda n: _conn(reverse_exists=True))
     out = parse_tool_response(_run(tools["ticket_link"](action="add", **args)))
     # host classifies error_type in {InvalidTransition, ValueError, ALREADY_LINKED} as client
     assert out["error_type"] == "ValueError"
@@ -117,7 +117,8 @@ async def test_rest_refusal_is_422_with_code_2871(body, reverse, code):
     configure_routes(get_db_func=get_db)
     app = FastAPI()
     app.include_router(router)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
-        r = await c.post("/projects/p/tickets/1/links", json=body)
+    with patch("stompy_ticketing.api_routes._actor_func", return_value="107"):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+            r = await c.post("/projects/p/tickets/1/links", json=body)
     assert r.status_code == 422, r.text
     assert code in r.text

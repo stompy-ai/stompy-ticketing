@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 from psycopg2 import IntegrityError, sql
+from stompy_ticketing.history import lock_tickets, record_change, record_edge, require_actor, unlink
 from stompy_ticketing.archival import ArchiveMixin
 from stompy_ticketing.board_view import BoardMixin, context_links_present
 from stompy_ticketing.duplicates import content_hash as duplicate_content_hash
@@ -379,6 +380,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         Returns:
             Created ticket response.
         """
+        changed_by = require_actor(changed_by)
         ticket_type = data.type.value
         initial_status = get_initial_status(ticket_type)
         now = time.time()
@@ -417,6 +419,7 @@ class TicketService(ArchiveMixin, BoardMixin):
                 ),
             )
             row = cur.fetchone()
+            record_change(cur, schema, row["id"], "created", None, initial_status, changed_by, now)
             conn.commit()
             return self._row_to_response(row)
         except Exception:
@@ -809,22 +812,9 @@ class TicketService(ArchiveMixin, BoardMixin):
             updated_row = cur.fetchone()
 
             # Record history
-            history_sql = sql.SQL("""
-                INSERT INTO {}.ticket_history
-                    (ticket_id, field_name, old_value, new_value, changed_by, changed_at)
-                VALUES (%s, %s, %s, %s, %s, %s)
-                """).format(sql.Identifier(schema))
-            cur.execute(
-                history_sql,
-                (ticket_id, "status", current_status, target_status, changed_by, now),
-            )
+            record_change(cur, schema, ticket_id, "status", current_status, target_status, changed_by, now)
             if target_status == PARKED:
-                # The reason outlives the park: metadata.parked is cleared on
-                # reopen, history keeps why it was shelved.
-                cur.execute(
-                    history_sql,
-                    (ticket_id, "parked_reason", None, reason.strip(), changed_by, now),
-                )
+                record_change(cur, schema, ticket_id, "parked_reason", None, reason.strip(), changed_by, now)
 
             conn.commit()
             response = self._row_to_response(updated_row)
@@ -1380,6 +1370,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         schema: str,
         source_id: int,
         data: TicketLinkCreate,
+        *, changed_by: Optional[str] = None,
     ) -> TicketLinkResponse:
         """Add a link between two tickets.
 
@@ -1398,8 +1389,11 @@ class TicketService(ArchiveMixin, BoardMixin):
                 f"Ticket #{source_id} cannot be linked to itself; "
                 "pick a different target_id.",
             )
+        changed_by = require_actor(changed_by)
+        inserted = False
         cur = conn.cursor()
         try:
+            lock_tickets(cur, schema, source_id, data.target_id)
             if data.link_type == LinkType.blocks:
                 # Direct 2-cycle only (STOMPY-2871); longer cycles are not checked.
                 cur.execute(
@@ -1441,6 +1435,9 @@ class TicketService(ArchiveMixin, BoardMixin):
             )
             row = cur.fetchone()
 
+            inserted = True
+            record_edge(cur, schema, row, changed_by)
+
             # Enrich with target ticket title/status so the response
             # matches the format returned by list_links / _get_links_for_ticket
             cur.execute(
@@ -1461,6 +1458,8 @@ class TicketService(ArchiveMixin, BoardMixin):
             raise
         except IntegrityError:
             conn.rollback()
+            if inserted:
+                raise
             try:  # best-effort: the id is a courtesy, the refusal is the point
                 existing = self._find_link_id(
                     cur, schema, source_id, data.target_id, data.link_type.value
@@ -1495,6 +1494,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         schema: str,
         link_id: int,
         ticket_id: Optional[int] = None,
+        *, changed_by: Optional[str] = None,
     ) -> bool:
         """Remove a ticket link.
 
@@ -1509,21 +1509,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         Returns:
             True if deleted, False if not found (or not on ``ticket_id``).
         """
-        cur = conn.cursor()
-        try:
-            cur.execute(
-                sql.SQL(
-                    "DELETE FROM {}.ticket_links WHERE id = %s "
-                    "AND (%s::int IS NULL OR source_id = %s OR target_id = %s) RETURNING id"
-                ).format(sql.Identifier(schema)),
-                (link_id, ticket_id, ticket_id, ticket_id),
-            )
-            result = cur.fetchone()
-            conn.commit()
-            return result is not None
-        except Exception:
-            conn.rollback()
-            raise
+        return unlink(conn, schema, link_id, ticket_id, changed_by, context=False)
 
     def list_links(
         self,
@@ -1568,6 +1554,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         schema: str,
         ticket_id: int,
         data: ContextLinkCreate,
+        *, changed_by: Optional[str] = None,
     ) -> ContextLinkResponse:
         """Add a link from a ticket to a context.
 
@@ -1580,8 +1567,11 @@ class TicketService(ArchiveMixin, BoardMixin):
         Returns:
             Created context link response.
         """
+        changed_by = require_actor(changed_by)
+        inserted = False
         cur = conn.cursor()
         try:
+            lock_tickets(cur, schema, ticket_id)
             now = time.time()
             cur.execute(
                 sql.SQL("""
@@ -1593,6 +1583,9 @@ class TicketService(ArchiveMixin, BoardMixin):
                 (ticket_id, data.context_label, data.context_version, data.link_type.value, now),
             )
             row = cur.fetchone()
+
+            inserted = True
+            record_edge(cur, schema, row, changed_by)
 
             # Enrich with ticket title/status for display
             cur.execute(
@@ -1615,6 +1608,8 @@ class TicketService(ArchiveMixin, BoardMixin):
             )
         except IntegrityError:
             conn.rollback()
+            if inserted:
+                raise
             raise LinkAlreadyExistsError(
                 f"Context link already exists: ticket #{ticket_id} ↔ {data.context_label}"
             )
@@ -1628,6 +1623,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         schema: str,
         link_id: int,
         ticket_id: Optional[int] = None,
+        *, changed_by: Optional[str] = None,
     ) -> bool:
         """Remove a ticket↔context link.
 
@@ -1641,21 +1637,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         Returns:
             True if deleted, False if not found (or not on ``ticket_id``).
         """
-        cur = conn.cursor()
-        try:
-            cur.execute(
-                sql.SQL(
-                    "DELETE FROM {}.ticket_context_links WHERE id = %s "
-                    "AND (%s::int IS NULL OR ticket_id = %s) RETURNING id"
-                ).format(sql.Identifier(schema)),
-                (link_id, ticket_id, ticket_id),
-            )
-            result = cur.fetchone()
-            conn.commit()
-            return result is not None
-        except Exception:
-            conn.rollback()
-            raise
+        return unlink(conn, schema, link_id, ticket_id, changed_by, context=True)
 
     def list_context_links_for_ticket(
         self,

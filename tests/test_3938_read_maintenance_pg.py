@@ -86,10 +86,11 @@ def native(monkeypatch, request):
         before = snapshot()
         assert len(before["tickets"]) == 7 and before["ticket_history"] == []
         assert before["tickets"][1]["content_tsvector"] is None
+        identity = SimpleNamespace(actor=None)
         manager = FastMCP("3938-native-maintenance")
         register_ticketing_tools(
             manager, connection, lambda project: None, lambda project: project,
-            resolve_schema_func=lambda project: project,
+            resolve_schema_func=lambda project: project, actor_func=lambda: identity.actor,
         )
         for name in ("_get_db_for_project", "_resolve_schema", "_on_ticket_write", "_actor_func"):
             monkeypatch.setattr(api_routes, name, getattr(api_routes, name))
@@ -98,7 +99,7 @@ def native(monkeypatch, request):
         app.include_router(api_routes.router)
         with TestClient(app) as client:
             yield SimpleNamespace(
-                schema=schema, manager=manager, client=client, before=before,
+                schema=schema, manager=manager, client=client, before=before, identity=identity,
                 snapshot=snapshot, connection=connection,
             )
     finally:
@@ -162,6 +163,7 @@ async def test_native_read_changes_no_ticket_or_history_and_preserves_premainten
 @pytest.mark.parametrize("door", ["mcp", "rest"])
 async def test_native_successful_write_runs_physical_archive_and_backfill(native, door):
     if door == "mcp":
+        native.identity.actor = "107"
         response = await native.manager.call_tool("ticket", {
             "action": "create", "project": native.schema, "title": "3938 write control",
         })

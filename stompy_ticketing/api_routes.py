@@ -93,6 +93,16 @@ def _actor() -> Optional[str]:
         return None
 
 
+def _link_actor():
+    from stompy_ticketing.history import require_actor
+    from stompy_ticketing.ticket_audit import AuditRefusal
+
+    try:
+        return require_actor(_actor())
+    except AuditRefusal as exc:
+        raise HTTPException(status_code=exc.status, detail=f"{exc.code}: {exc}") from exc
+
+
 def _invalidate_ticket_cache(project: str) -> None:
     """Fire-and-forget ticket cache invalidation."""
     refresh_ticket_cache(_on_ticket_write, project, door="rest")
@@ -343,9 +353,9 @@ async def add_link(name: str, ticket_id: int, body: TicketLinkCreate | ContextLi
     with _get_db_for_project(name, require_write=True) as conn:
         try:
             if isinstance(body, ContextLinkCreate):
-                link = _service.add_context_link(conn, schema, ticket_id, body)
+                link = _service.add_context_link(conn, schema, ticket_id, body, changed_by=_link_actor())
                 return redact_payload(TicketLinkResponse.from_context(link))
-            return redact_payload(_service.add_link(conn, schema, ticket_id, body))
+            return redact_payload(_service.add_link(conn, schema, ticket_id, body, changed_by=_link_actor()))
         except LinkRefusedError as e:
             raise HTTPException(status_code=422, detail=f"{e.code}: {e}")
         except LinkAlreadyExistsError as e:
@@ -368,11 +378,12 @@ async def remove_link(name: str, ticket_id: int, link_id: int):
     _require_db()
     schema = _get_schema(name)
     with _get_db_for_project(name, require_write=True) as conn:
+        actor = _link_actor()
         # STOMPY-2985: scoped to the path's ticket; an id both tables hold resolves
         # to this ticket's own link. One flat 404 for foreign/unknown link or ticket.
         removed = _service.remove_link(
-            conn, schema, link_id, ticket_id=ticket_id
-        ) or _service.remove_context_link(conn, schema, link_id, ticket_id=ticket_id)
+            conn, schema, link_id, ticket_id=ticket_id, changed_by=actor
+        ) or _service.remove_context_link(conn, schema, link_id, ticket_id=ticket_id, changed_by=actor)
         if not removed:
             raise HTTPException(status_code=404, detail=f"Link {link_id} not found")
 
