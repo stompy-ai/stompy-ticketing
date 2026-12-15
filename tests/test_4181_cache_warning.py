@@ -12,7 +12,7 @@ from tests.tool_response import parse_tool_response
 
 
 def warnings(caplog):
-    return [r for r in caplog.records if r.getMessage().startswith("ticket_cache_invalidation_failed")]
+    return [r for r in caplog.records if r.getMessage().partition(" ")[0] == "ticket_cache_invalidation_failed"]
 
 
 def check_warning(caplog, door):
