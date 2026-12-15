@@ -52,3 +52,16 @@ def present_ticket_fields(data):
             if "description_chars" in data:
                 # Card authors use *_display when available.
                 data.pop("created_by", None)
+
+
+def verified_creator(actor, result, personal_actor_func):
+    """The host may attribute a project key to its owner. Only echo personal ids."""
+    if not isinstance(actor, str) or not actor.isascii() or not actor.isdecimal():
+        return None
+    try:
+        if personal_actor_func and personal_actor_func() is True and result.created_by == actor:
+            return actor
+    except Exception:
+        # A missing identity proof must never turn a committed write into an error.
+        return None
+    return None

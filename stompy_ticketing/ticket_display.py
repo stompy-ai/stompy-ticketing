@@ -4,7 +4,7 @@ import contextvars
 from typing import Any
 
 from stompy_ticketing.refs import format_display_id
-from stompy_ticketing.ticket_answers import present_ticket_fields
+from stompy_ticketing.ticket_answers import present_answer, present_ticket_fields
 
 # Request-local presentation is shared by the registered tool closures. These
 # objects are re-exported from mcp_tools for its existing binding/test contract.
@@ -34,3 +34,15 @@ def _decorate_display_ids(obj: Any, prefix, *, present: bool = True) -> Any:
         for v in obj:
             _decorate_display_ids(v, prefix, present=present)
     return obj
+
+
+def display_answer(data, creator):
+    """Apply the shared card rules before restoring the verified self-create id."""
+    if hasattr(data, "model_dump"):
+        data = data.model_dump()
+    elif hasattr(data, "dict"):
+        data = data.dict()
+    data = _decorate_display_ids(present_answer(data), _display_prefix.get())
+    if creator is not None:
+        data["ticket"]["created_by"] = creator
+    return data
