@@ -16,6 +16,7 @@ from typing import Callable, List, Optional
 from fastapi import APIRouter, HTTPException, Query, status
 
 from stompy_ticketing.cache_refresh import refresh_ticket_cache
+from stompy_ticketing.history import GUARDIAN_ACTOR
 from stompy_ticketing.models import (
     BatchCloseRequest,
     BatchMoveRequest,
@@ -88,7 +89,8 @@ def configure_routes(
 def _actor() -> Optional[str]:
     """Who is writing, from the host's identity — never raises into a write."""
     try:
-        return _actor_func() if _actor_func else None
+        actor = _actor_func() if _actor_func else None
+        return None if actor == GUARDIAN_ACTOR else actor
     except Exception:
         return None
 

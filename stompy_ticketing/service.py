@@ -13,7 +13,7 @@ from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 from psycopg2 import IntegrityError, sql
-from stompy_ticketing.history import lock_tickets, record_change, record_edge, require_actor, unlink
+from stompy_ticketing.history import GUARDIAN_ACTOR, lock_tickets, record_change, record_edge, require_actor, unlink
 from stompy_ticketing.archival import ArchiveMixin
 from stompy_ticketing.board_view import BoardMixin, context_links_present
 from stompy_ticketing.duplicates import content_hash as duplicate_content_hash
@@ -380,7 +380,10 @@ class TicketService(ArchiveMixin, BoardMixin):
         Returns:
             Created ticket response.
         """
-        changed_by = require_actor(changed_by)
+        # Ivory Guardian calls the service directly with its fixed writer name.
+        # MCP and REST strip this reserved name. All other writers need a numeric ID.
+        if changed_by != GUARDIAN_ACTOR:
+            changed_by = require_actor(changed_by)
         ticket_type = data.type.value
         initial_status = get_initial_status(ticket_type)
         now = time.time()
