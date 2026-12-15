@@ -3,7 +3,8 @@
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic_core import PydanticCustomError
 
 
 # --------------------------------------------------------------------------- #
@@ -81,10 +82,25 @@ class TicketTransition(BaseModel):
     revisit_by: Optional[str] = None
 
 
+def ticket_link_type_message(kind: object) -> str:
+    allowed = ", ".join(member.value for member in LinkType)
+    # Only echo known names. Unknown input could contain arbitrary private text.
+    name = f" {kind!r}" if kind in tuple(ContextLinkType) else ""
+    return f"Invalid ticket link_type{name}. For target_id use {allowed}."
+
+
 class TicketLinkCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     target_id: int
     link_type: LinkType = LinkType.related
+
+    @field_validator("link_type", mode="before")
+    @classmethod
+    def validate_ticket_link_type(cls, value, info: ValidationInfo):
+        # REST also tries this union branch for context links.
+        if "target_id" in info.data and value not in tuple(LinkType):
+            raise PydanticCustomError("INVALID_LINK_TYPE", ticket_link_type_message(value))
+        return value
 
 
 class ContextLinkCreate(BaseModel):

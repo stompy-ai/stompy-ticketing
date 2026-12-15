@@ -15,7 +15,7 @@ Stompy internals.
 import time as _time
 from typing import Annotated, Any, Callable, List, Literal, Optional, Union
 
-from pydantic import Field
+from pydantic import Field, WithJsonSchema
 
 from stompy_ticketing.arg_types import IdsArg, TagsArg  # STOMPY-3814
 from stompy_ticketing import duplicates
@@ -46,6 +46,7 @@ from stompy_ticketing.models import (
     ContextLinkCreate,
     ContextLinkType,
     LinkType,
+    ticket_link_type_message,
     Priority,
     TicketCreate,
     TicketLinkCreate,
@@ -582,7 +583,15 @@ def register_ticketing_tools(
         action: Literal['add', 'remove', 'list'],
         ticket_id: Annotated[Optional[Union[int, str]], Field(description='Numeric or prefixed ID, or ticket URL.')] = None,
         target_id: Annotated[Optional[Union[int, str]], Field(description='Same-project ID or ticket URL.')] = None,
-        link_type: Annotated[Optional[Literal['blocks', 'parent', 'related', 'duplicate', 'implements', 'references', 'updates', 'requires']], Field(description='Default related. Use requires for contexts.')] = None,
+        link_type: Annotated[
+            Optional[str],
+            WithJsonSchema({"anyOf": [
+                {"title": "target_id", "type": "string", "enum": [t.value for t in LinkType]},
+                {"title": "context_label", "type": "string", "enum": [t.value for t in ContextLinkType]},
+                {"type": "null"},
+            ]}),
+            Field(description="Default related. For target_id use blocks, parent, related or duplicate. References is for context_label only."),
+        ] = None,
         link_id: Optional[int] = None,
         project: Optional[str] = None,
         context_label: Optional[str] = None,
@@ -646,7 +655,7 @@ def register_ticketing_tools(
                     if context_version is not None:
                         return mcp_error('INVALID_ARGUMENT', 'context_version requires context_label.')
                     if kind not in {e.value for e in LinkType}:
-                        return mcp_error('INVALID_ARGUMENT', f"Invalid ticket link_type {kind!r}. Use blocks for a dependency.")
+                        return mcp_error('INVALID_LINK_TYPE', ticket_link_type_message(kind))
                     data = TicketLinkCreate(target_id=target_id, link_type=kind)
                     result = service.add_link(conn, schema, ticket_id, data)
                     return _safe_json({"status": "linked", "link": result.model_dump()})
