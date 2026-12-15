@@ -18,7 +18,8 @@ def after_ticket_write(fn):
     @wraps(fn)
     def wrapped(service, conn, schema, *args, **kwargs):
         result = fn(service, conn, schema, *args, **kwargs)
-        if result is not None:
+        from stompy_ticketing.ticket_transition import ClosingTransaction
+        if result is not None and not isinstance(conn, ClosingTransaction):
             if getattr(result, "unchanged", None) is not True:
                 maintain(service, conn, schema)
         return result

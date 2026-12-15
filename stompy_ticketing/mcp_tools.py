@@ -12,7 +12,10 @@ and helper functions from the host (Stompy), decoupling this plugin from
 Stompy internals.
 """
 
+import json
 import time as _time
+
+from stompy_ticketing.ticket_audit import AuditRefusal, delete_ticket, read_history
 from typing import Annotated, Any, Callable, List, Literal, Optional, Union
 
 from pydantic import Field, WithJsonSchema
@@ -134,6 +137,9 @@ def register_ticketing_tools(
     write_annotations: Optional[Any] = None,
     search_tickets_func: Optional[Callable] = None,
     list_tickets_func: Optional[Callable] = None,
+    history_access_func: Optional[Callable] = None,
+    destructive_annotations: Optional[Any] = None,
+    cache_invalidator_func: Optional[Callable] = None,
 ) -> None:
     """Register ticketing MCP tools on the given FastMCP instance.
 
@@ -229,9 +235,13 @@ def register_ticketing_tools(
         except Exception:  # an unresolvable name is a mismatch, refused below
             return False
 
-    @mcp_instance.tool(title="Manage Tickets", annotations=WRITE)
+    destructive = destructive_annotations if destructive_annotations is not None else {
+        "readOnlyHint": False, "destructiveHint": True,
+    }
+
+    @mcp_instance.tool(title="Manage Tickets", annotations=destructive)
     async def ticket(
-        action: Literal['create', 'get', 'update', 'append', 'move', 'list', 'list_tags', 'close', 'archive', 'batch_archive', 'unarchive', 'batch_move', 'batch_close', 'claim', 'release', 'claim_next'],
+        action: Literal['create', 'get', 'update', 'append', 'move', 'list', 'list_tags', 'close', 'archive', 'batch_archive', 'unarchive', 'batch_move', 'batch_close', 'claim', 'release', 'claim_next', 'delete', 'history'],
         title: Optional[str] = None,
         description: Optional[str] = None,
         type: Annotated[Optional[Literal['task', 'bug', 'feature', 'decision']], Field(description='create: defaults to task when omitted.')] = None,
@@ -241,14 +251,14 @@ def register_ticketing_tools(
         tags: Annotated[Optional[TagsArg], Field(description='A list of tags or a comma-separated string.')] = None,
         ticket_id: Annotated[Optional[Union[int, str]], Field(description='Numeric ID, prefixed ID (PREFIX-123), or full ticket URL.')] = None,
         ticket_ids: Annotated[Optional[IdsArg], Field(description='Batch IDs as a list or comma-separated string; numeric or prefixed, all from one project.')] = None,
-        confirm: Annotated[bool, Field(description='batch_*: execute instead of preview (default); update: allow description to REPLACE an existing body.')] = False,
+        confirm: Annotated[bool, Field(description='delete/batch_*: execute instead of preview (default); update: allow description to REPLACE an existing body.')] = False,
         resolution: Annotated[Optional[str], Field(description='close/batch_close: task done|cancelled; bug resolved|wont_fix; feature shipped|rejected; decision decided|deferred. Omit for first status; free text closes with first status and saves the note.')] = None,
-        limit: Annotated[Optional[PageInteger], Field(description='list: default 20, max 200; aggregate lists: 1-100 total tickets.')] = None,
+        limit: Annotated[Optional[PageInteger], Field(description='history: default 50, max 200; list: default 20, max 200; aggregate lists: 1-100 total tickets.')] = None,
         offset: Annotated[Optional[PageInteger], Field(description='List rows to skip per project; default 0.')] = None,
         include_archived: bool = False,
         project: Optional[str] = None,
         grep: Annotated[Optional[str], Field(description="Filter list titles by fnmatch glob (e.g. 'auth*'); max 200 characters.")] = None,
-        expected_updated_at: Annotated[Optional[float], Field(description='update: pass the updated_at you read to refuse stale writes with CONFLICT; omit to skip this guard. append is atomic.')] = None,
+        expected_updated_at: Annotated[Optional[float], Field(description='update/delete: pass the updated_at you read to refuse stale writes with CONFLICT; omit to skip this guard. append is atomic.')] = None,
         reason: Annotated[Optional[str], Field(description="Required when moving to status='parked'; why work is deferred.")] = None,
         revisit_by: Annotated[Optional[str], Field(description='parked only: optional review date in YYYY-MM-DD format.')] = None,
         fields: Annotated[Optional[Literal['card', 'full']], Field(description='list defaults to card previews; full includes bodies. get defaults to full; card excludes the body and adds description_chars.')] = None,
@@ -274,7 +284,9 @@ def register_ticketing_tools(
                         description REPLACES the whole body: refused DESCRIPTION_WOULD_REPLACE when the
                         new text does not contain the stored one; confirm=True replaces anyway
           append      → ticket_id + description: ADDS to the body (ATOMIC — notes/reports/results; never clobbers)
-          move        → ticket_id + status (one step; a refusal names the path — close walks it) (status='parked' also needs reason; optional revisit_by)
+          delete      → ticket_id previews deletion, confirm=True deletes and retains an audit snapshot
+          history     → ticket_id, owner/admin only, includes deleted tickets (limit/offset)
+          move        → ticket_id + status (any valid status for its type) (status='parked' also needs reason; optional revisit_by)
           list        → optional filters (type/status/priority/assignee/tags/grep); fields='full' for bodies
           list_tags   → show all unique tags with usage counts (useful before filtering by tags)
           close       → ticket_id (optional resolution: a terminal status, or a free-text closing note kept on the ticket)
@@ -347,11 +359,26 @@ def register_ticketing_tools(
             ) as conn:
                 schema = _get_schema(project_name)
 
-                if expected_updated_at is not None and action != "update":
-                    return mcp_error('EXPECTED_VERSION_NOT_APPLICABLE', 'expected_updated_at only guards action="update" — move/close have no stale-write protection yet (STOMPY-1579 follow-up)')
+                if expected_updated_at is not None and action not in ("update", "delete"):
+                    return mcp_error('EXPECTED_VERSION_NOT_APPLICABLE', 'expected_updated_at only guards update and delete — move/close have no stale-write protection yet (STOMPY-1579 follow-up)')
 
                 if dry_run and action != "create":
                     return mcp_error('DRY_RUN_NOT_APPLICABLE', 'dry_run only applies to action="create"')
+
+                if action == "delete":
+                    result = delete_ticket(conn, schema, ticket_id, actor=_actor(), confirm=confirm,
+                                           expected_updated_at=expected_updated_at)
+                    if confirm and cache_invalidator_func:
+                        try:
+                            cache_invalidator_func(project_name)
+                        except Exception:
+                            pass  # The transaction is committed, as on REST.
+                    return _safe_json(result)
+                if action == "history":
+                    audit = read_history(conn, schema, ticket_id, project=project_name,
+                                         authorize=history_access_func, limit=limit,
+                                         offset=0 if offset is None else offset)
+                    return json.dumps(audit, ensure_ascii=False)
 
                 if action == "create":
                     if not title:
@@ -549,8 +576,10 @@ def register_ticketing_tools(
                     return _safe_json(result)
 
                 else:
-                    return mcp_error('UNKNOWN_ACTION', f'Unknown action: {action}', {'valid_actions': ['create', 'get', 'update', 'append', 'move', 'list', 'list_tags', 'close', 'archive', 'batch_archive', 'unarchive', 'batch_move', 'batch_close', 'claim', 'release', 'claim_next']})
+                    return mcp_error('UNKNOWN_ACTION', f'Unknown action: {action}', {'valid_actions': ['create', 'get', 'update', 'append', 'move', 'list', 'list_tags', 'close', 'archive', 'batch_archive', 'unarchive', 'batch_move', 'batch_close', 'claim', 'release', 'claim_next', 'delete', 'history']})
 
+        except AuditRefusal as e:
+            return mcp_error(e.code, str(e))
         except (LeaseRefused, ArchiveRefused) as e:
             payload = e.payload()
             return mcp_error(payload.pop("error"), payload.pop("message"), payload)
@@ -564,7 +593,7 @@ def register_ticketing_tools(
                 ],
             )
         except InvalidTransitionError as e:
-            return mcp_error("INVALID_TRANSITION", str(e), {"error_type": "InvalidTransition", "allowed_next": getattr(e, "allowed_next", []), "next": ("Choose a terminal resolution from allowed_next" if action == "close" else "To finish the ticket, use action=close; otherwise choose an allowed next status")})
+            return mcp_error("INVALID_TRANSITION", str(e), {"error_type": "InvalidTransition", "allowed_next": getattr(e, "allowed_next", []), "next": ("Choose a terminal resolution from allowed_next" if action == "close" else "Choose any listed status for this ticket type")})
         except ValueError as e:
             return mcp_error('INVALID_ARGUMENT', str(e), {'error_type': 'ValueError'})
         except Exception as e:

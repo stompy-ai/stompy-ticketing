@@ -22,7 +22,7 @@ External ticketing tools like Linear expose 30+ MCP tools to the LLM context. Ea
 
 ### The Solution
 
-stompy-ticketing provides five MCP tools. Read-only ticket access has its own tool and explicit annotations, so clients can recognize reads separately from ticket management. Tickets live inside Stompy's existing database alongside your project memory. State machines enforce valid transitions. Full-text search uses PostgreSQL tsvector for relevance-ranked results.
+stompy-ticketing provides five MCP tools. Read-only ticket access has its own tool and explicit annotations, so clients can recognize reads separately from ticket management. Tickets live inside Stompy's existing database alongside your project memory. Each ticket type defines its valid statuses. Full-text search uses PostgreSQL tsvector for relevance-ranked results.
 
 | Metric | Linear MCP | stompy-ticketing |
 |--------|-----------|-----------------|
@@ -41,13 +41,13 @@ stompy-ticketing provides five MCP tools. Read-only ticket access has its own to
 | `ticket_search` | Full-text search with BM25 ranking |
 | `ticket_link` | Manage relationships between tickets |
 
-### 10 REST API Endpoints
+### REST API Endpoints
 
 Full CRUD API mounted at `/projects/{name}/tickets` for programmatic access and web UIs.
 
 ### 4 Ticket Types with State Machines
 
-Each ticket type has a dedicated state machine that enforces valid transitions. No invalid state changes are possible.
+You can move directly to any status defined for the ticket type. The diagrams suggest a workflow. Entering parked requires a reason.
 
 ### Full-Text Search
 
@@ -55,7 +55,7 @@ PostgreSQL `tsvector` with GIN index and automatic trigger-based indexing. Searc
 
 ### Audit Trail
 
-Every field change is recorded in `ticket_history` with old value, new value, who changed it, and when.
+A status change records its previous and new values, actor and time in `ticket_history`. Deleting a ticket removes it from live views and ends the lease. A versioned snapshot in `ticket_deletions` retains the ticket, history, links and lease at deletion. Only the owner and project admins may read the audit record. The host must provide the project-local table, authenticated actor and history permission callback.
 
 ### Ticket Links
 
@@ -146,7 +146,7 @@ Initial: `open` | Terminal: `decided`, `deferred`
 
 ### ticket
 
-Primary CRUD and state transitions. Supports 6 actions:
+Common ticket operations
 
 ```python
 # Create a ticket. The response lists up to 3 OPEN tickets it may duplicate
@@ -159,7 +159,7 @@ ticket(action="create", title="Fix login bug", dry_run=True)
 # List tickets with filters
 ticket(action="list", type="task", status="in_progress")
 
-# Transition status via state machine
+# Move directly to a valid status
 ticket(action="move", ticket_id=1, status="in_progress")
 
 # Get ticket with history and links
@@ -168,8 +168,15 @@ ticket(action="get", ticket_id=1)
 # Update fields (not status -- use move for that)
 ticket(action="update", ticket_id=1, assignee="alice", priority="urgent")
 
-# Close ticket (moves to first reachable terminal status)
+# Close directly with the default terminal status
 ticket(action="close", ticket_id=1)
+
+# Preview deletion, then confirm after reviewing the impact
+ticket(action="delete", ticket_id=1)
+ticket(action="delete", ticket_id=1, confirm=True)
+
+# Look up live or deleted history as project owner or admin
+ticket(action="history", ticket_id=1, limit=50, offset=0)
 ```
 
 ### ticket_board
@@ -237,7 +244,9 @@ All endpoints are mounted at `/projects/{name}/tickets`.
 | `GET` | `/projects/{name}/tickets/search` | Full-text search |
 | `GET` | `/projects/{name}/tickets/{id}` | Get ticket by ID |
 | `PUT` | `/projects/{name}/tickets/{id}` | Update ticket fields |
-| `POST` | `/projects/{name}/tickets/{id}/move` | Transition ticket status |
+| `POST` | `/projects/{name}/tickets/{id}/move` | Move to any valid status |
+| `DELETE` | `/projects/{name}/tickets/{id}` | Preview deletion. Use `?confirm=true` to execute. |
+| `GET` | `/projects/{name}/tickets/{id}/history` | Owner/admin audit record |
 | `POST` | `/projects/{name}/tickets/{id}/links` | Add a ticket link (422 `SELF_LINK` for a self-link, `LINK_CYCLE` for a direct blocks 2-cycle; 409 `ALREADY_LINKED` for an existing link, incl. the reverse of a `related` link) |
 | `GET` | `/projects/{name}/tickets/{id}/links` | List links: ticket links, then context links (`kind`: `ticket` \| `context`) |
 | `DELETE` | `/projects/{name}/tickets/{id}/links/{link_id}` | Remove a ticket link |
