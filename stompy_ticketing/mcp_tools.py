@@ -674,14 +674,14 @@ def register_ticketing_tools(
                         if not context_label.strip() or not version.strip():
                             return mcp_error('INVALID_ARGUMENT', 'context_label and context_version must be nonblank.')
                         data = ContextLinkCreate(context_label=context_label, context_version=version, link_type=kind)
-                        result = service.add_context_link(conn, schema, ticket_id, data)
+                        result = service.add_context_link(conn, schema, ticket_id, data, changed_by=_actor())
                         return _safe_json({"status": "linked", "context_link": result.model_dump()})
                     if context_version is not None:
                         return mcp_error('INVALID_ARGUMENT', 'context_version requires context_label.')
                     if kind not in {e.value for e in LinkType}:
                         return mcp_error('INVALID_LINK_TYPE', ticket_link_type_message(kind))
                     data = TicketLinkCreate(target_id=target_id, link_type=kind)
-                    result = service.add_link(conn, schema, ticket_id, data)
+                    result = service.add_link(conn, schema, ticket_id, data, changed_by=_actor())
                     return _safe_json({"status": "linked", "link": result.model_dump()})
 
                 elif action == "remove":
@@ -689,10 +689,11 @@ def register_ticketing_tools(
                         return mcp_error('LINK_ID_REQUIRED', 'link_id is required for remove')
                     # Try ticket-to-ticket link first, then context link
                     # STOMPY-2985: a given ticket_id scopes the removal to its own links.
-                    removed = service.remove_link(conn, schema, link_id, ticket_id=ticket_id)
+                    actor = _actor()
+                    removed = service.remove_link(conn, schema, link_id, ticket_id=ticket_id, changed_by=actor)
                     if not removed:
                         removed = service.remove_context_link(
-                            conn, schema, link_id, ticket_id=ticket_id
+                            conn, schema, link_id, ticket_id=ticket_id, changed_by=actor
                         )
                     if not removed:
                         return mcp_error('LINK_NOT_FOUND', f'Link {link_id} not found')
@@ -712,6 +713,8 @@ def register_ticketing_tools(
                 else:
                     return mcp_error('UNKNOWN_ACTION', f'Unknown action: {action}', {'valid_actions': ['add', 'remove', 'list']})
 
+        except AuditRefusal as e:
+            return mcp_error(e.code, str(e))
         except LinkRefusedError as e:
             # error_type stays "ValueError": the host books that as a client refusal.
             return mcp_error(e.code, str(e), {'error_type': 'ValueError', 'code': e.code})

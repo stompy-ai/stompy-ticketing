@@ -5,6 +5,8 @@ import time
 from psycopg2 import sql
 from psycopg2.extras import Json
 
+from stompy_ticketing.history import record_change, require_actor
+
 NEXT_STATUSES = ("backlog", "confirmed", "approved", "open")
 CLAIM_STATUSES = NEXT_STATUSES + ("in_progress",)
 
@@ -109,6 +111,7 @@ def claim(conn, schema, ticket_id, holder, ttl_minutes=60, *, now=None):
     now = _now() if now is None else now
     if not ticket_id:
         raise LeaseRefused("LEASE_NOT_FOUND", "not_found", "ticket_id is required")
+    actor = require_actor(holder.get("account_id"))
     cur = conn.cursor()
     try:
         # One atomic statement. The locked old row also tells the caller whether
@@ -116,7 +119,7 @@ def claim(conn, schema, ticket_id, holder, ttl_minutes=60, *, now=None):
         cur.execute(
             sql.SQL("""
             WITH previous AS (
-                SELECT id, claimed_by=%s::jsonb AND claimed_until>%s AS renewing
+                SELECT id, claimed_until IS NOT NULL AS prior, claimed_by=%s::jsonb AND claimed_until>%s AS renewing
                 FROM {s}.tickets WHERE id=%s FOR UPDATE
             )
             UPDATE {s}.tickets AS t SET
@@ -128,7 +131,7 @@ def claim(conn, schema, ticket_id, holder, ttl_minutes=60, *, now=None):
             FROM previous WHERE t.id=previous.id AND t.archived_at IS NULL
                 AND t.status=ANY(%s)
                 AND (t.claimed_until IS NULL OR t.claimed_until<=%s OR t.claimed_by=%s::jsonb)
-            RETURNING t.*, previous.renewing AS _renewing
+            RETURNING t.*, previous.renewing AS _renewing, previous.prior AS _prior
         """).format(s=sql.Identifier(schema)),
             (
                 Json(holder),
@@ -148,6 +151,10 @@ def claim(conn, schema, ticket_id, holder, ttl_minutes=60, *, now=None):
         if row is None:
             _refuse(_row(cur, schema, ticket_id), now)
         via = "renew" if row.pop("_renewing", False) else "claim"
+        prior = row.pop("_prior", False)
+        before = "claimed" if via == "renew" else "expired" if prior else None
+        record_change(cur, schema, ticket_id, "lease", before,
+                      "renewed" if via == "renew" else "claimed", actor, now)
         conn.commit()
         return row, via
     except BaseException:
@@ -160,12 +167,13 @@ def claim_next(conn, schema, assignee, holder, ttl_minutes=60, *, now=None):
     now = _now() if now is None else now
     if not isinstance(assignee, str) or not assignee.strip():
         raise ValueError("assignee is required for claim_next")
+    actor = require_actor(holder.get("account_id"))
     cur = conn.cursor()
     try:
         cur.execute(
             sql.SQL("""
             WITH candidate AS (
-                SELECT id FROM {s}.tickets
+                SELECT id, claimed_until IS NOT NULL AS prior FROM {s}.tickets
                 WHERE lower(btrim(assignee, E' \t\r\n'))=lower(btrim(%s, E' \t\r\n'))  -- 3544
                     AND status=ANY(%s) AND archived_at IS NULL
                     AND (claimed_until IS NULL OR claimed_until<=%s)
@@ -176,7 +184,7 @@ def claim_next(conn, schema, assignee, holder, ttl_minutes=60, *, now=None):
             )
             UPDATE {s}.tickets AS t SET claimed_by=%s::jsonb, claimed_at=%s,
                 claimed_until=%s, updated_at=GREATEST(COALESCE(t.updated_at,0)+0.000001,%s)
-            FROM candidate WHERE t.id=candidate.id RETURNING t.*
+            FROM candidate WHERE t.id=candidate.id RETURNING t.*, candidate.prior AS _prior
         """).format(s=sql.Identifier(schema)),
             (
                 assignee,
@@ -189,6 +197,9 @@ def claim_next(conn, schema, assignee, holder, ttl_minutes=60, *, now=None):
             ),
         )
         row = cur.fetchone()
+        if row is not None:
+            before = "expired" if row.pop("_prior", False) else None
+            record_change(cur, schema, row["id"], "lease", before, "claimed", actor, now)
         conn.commit()
         return row
     except BaseException:
@@ -198,6 +209,7 @@ def claim_next(conn, schema, assignee, holder, ttl_minutes=60, *, now=None):
 
 def release(conn, schema, ticket_id, holder, *, now=None):
     now = _now() if now is None else now
+    actor = require_actor(holder.get("account_id"))
     cur = conn.cursor()
     try:
         cur.execute(
@@ -221,6 +233,8 @@ def release(conn, schema, ticket_id, holder, *, now=None):
                     "Only the live lease holder can release it",
                     row,
                 )
+        if changed:
+            record_change(cur, schema, ticket_id, "lease", "claimed", "released", actor, now)
         conn.commit()
         return row, changed
     except BaseException:
