@@ -8,6 +8,9 @@ from psycopg2 import sql
 from stompy_ticketing.ticket_audit import AuditRefusal
 
 
+GUARDIAN_ACTOR = "ivory-guardian"
+
+
 def require_actor(actor):
     if not str(actor).isascii() or not str(actor).isdigit() or int(actor) <= 0:
         raise AuditRefusal(403, "ACTOR_REQUIRED", "An authenticated actor is required")

@@ -16,6 +16,7 @@ import json
 import time as _time
 
 from stompy_ticketing.cache_refresh import refresh_ticket_cache
+from stompy_ticketing.history import GUARDIAN_ACTOR
 from stompy_ticketing.ticket_audit import AuditRefusal, delete_ticket, read_history
 from typing import Annotated, Any, Callable, List, Literal, Optional, Union
 
@@ -174,7 +175,9 @@ def register_ticketing_tools(
     def _actor() -> Optional[str]:
         """Who is writing (STOMPY-1594) — never raises into a write."""
         try:
-            return actor_func() if actor_func else None
+            actor = actor_func() if actor_func else None
+            # Never forward the direct service writer through an MCP identity hook.
+            return None if actor == GUARDIAN_ACTOR else actor
         except Exception:
             return None
 
