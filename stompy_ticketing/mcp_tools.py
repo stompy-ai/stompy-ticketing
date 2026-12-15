@@ -15,6 +15,7 @@ Stompy internals.
 import json
 import time as _time
 
+from stompy_ticketing.cache_refresh import refresh_ticket_cache
 from stompy_ticketing.ticket_audit import AuditRefusal, delete_ticket, read_history
 from typing import Annotated, Any, Callable, List, Literal, Optional, Union
 
@@ -363,11 +364,8 @@ def register_ticketing_tools(
                 if action == "delete":
                     result = delete_ticket(conn, schema, ticket_id, actor=_actor(), confirm=confirm,
                                            expected_updated_at=expected_updated_at)
-                    if confirm and cache_invalidator_func:
-                        try:
-                            cache_invalidator_func(project_name)
-                        except Exception:
-                            pass  # The transaction is committed, as on REST.
+                    if confirm:
+                        refresh_ticket_cache(cache_invalidator_func, project_name, door="mcp")
                     return _safe_json(result)
                 if action == "history":
                     audit = read_history(conn, schema, ticket_id, project=project_name,

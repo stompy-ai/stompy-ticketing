@@ -15,6 +15,7 @@ from typing import Callable, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from stompy_ticketing.cache_refresh import refresh_ticket_cache
 from stompy_ticketing.models import (
     BatchCloseRequest,
     BatchMoveRequest,
@@ -94,11 +95,7 @@ def _actor() -> Optional[str]:
 
 def _invalidate_ticket_cache(project: str) -> None:
     """Fire-and-forget ticket cache invalidation."""
-    if _on_ticket_write is not None:
-        try:
-            _on_ticket_write(project)
-        except Exception:
-            pass  # Cache invalidation is best-effort
+    refresh_ticket_cache(_on_ticket_write, project, door="rest")
 
 
 def _get_schema(name: str) -> str:
