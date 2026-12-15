@@ -30,8 +30,8 @@ from stompy_ticketing.archival import ArchiveRefused
 from stompy_ticketing.archive_actions import archive_action
 from stompy_ticketing.refs import TicketRefError, coerce_ticket_ref
 from stompy_ticketing.ticket_projection import card_with_size as _card_with_size, get_view, status_change as _status_change
-from stompy_ticketing.ticket_answers import present_answer
-from stompy_ticketing.ticket_display import _decorate_display_ids, _display_prefix, _url_project
+from stompy_ticketing.ticket_answers import verified_creator
+from stompy_ticketing.ticket_display import _display_prefix, _url_project, display_answer
 from stompy_ticketing.read_tools import register_ticket_read
 from stompy_ticketing.tool_annotations import READ_ONLY as _DEFAULT_READ_ONLY, WRITE as _DEFAULT_WRITE
 from stompy_ticketing.safe_regex import compile_search_regex
@@ -98,7 +98,7 @@ def _stamp_urls(data: Any) -> Any:
         return data
 
 
-def _safe_json(data: Any) -> str:
+def _safe_json(data: Any, *, creator: Optional[str] = None) -> str:
     """Serialize data as TOON for token-efficient MCP responses.
 
     When the request-scoped ``_display_prefix`` contextvar is set (each tool
@@ -108,13 +108,7 @@ def _safe_json(data: Any) -> str:
     of the MCP layer, not part of the service-level ticket contract.
     """
     try:
-        if hasattr(data, "model_dump"):
-            data = data.model_dump()
-        elif hasattr(data, "dict"):
-            data = data.dict()
-        data = present_answer(data)
-        _prefix = _display_prefix.get()
-        data = _decorate_display_ids(data, _prefix)
+        data = display_answer(data, creator)
         data = _stamp_urls(data)
         return _toon_encode(_omit_empty(data))
     except Exception as e:
@@ -140,6 +134,7 @@ def register_ticketing_tools(
     history_access_func: Optional[Callable] = None,
     destructive_annotations: Optional[Any] = None,
     cache_invalidator_func: Optional[Callable] = None,
+    personal_actor_func: Optional[Callable] = None,
 ) -> None:
     """Register ticketing MCP tools on the given FastMCP instance.
 
@@ -398,7 +393,9 @@ def register_ticketing_tools(
                         assignee=assignee,
                         tags=tag_list,
                     )
-                    result = service.create_ticket(conn, schema, data, changed_by=_actor())
+                    actor = _actor()
+                    result = service.create_ticket(conn, schema, data, changed_by=actor)
+                    creator = verified_creator(actor, result, personal_actor_func)
                     # 2455: after the commit, so a failed hint can never undo the create
                     hints = duplicates.find_possible_duplicates(
                         conn, schema, title, description, exclude_id=result.id, prefix=prefix
@@ -407,7 +404,7 @@ def register_ticketing_tools(
                         "status": "created",
                         "ticket": _card_with_size(_decorate(result)),
                         **duplicates.response_fields(hints),
-                    })
+                    }, creator=creator)
 
                 elif action in {"claim", "release", "claim_next"}:
                     from stompy_ticketing.lease_actions import run_action

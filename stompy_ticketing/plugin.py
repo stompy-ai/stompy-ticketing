@@ -37,6 +37,7 @@ def register_plugin(
     list_tickets_func: Optional[Callable] = None,
     history_access_func: Optional[Callable] = None,
     destructive_annotations: Optional[Any] = None,
+    personal_actor_func: Optional[Callable] = None,
 ) -> Dict[str, Any]:
     """One-call plugin registration.
 
@@ -83,6 +84,7 @@ def register_plugin(
         get_prefix_func=get_prefix_func,
         history_access_func=history_access_func,
         actor_func=actor_func,
+        personal_actor_func=personal_actor_func,
         display_actors_func=display_actors_func,
         cache_invalidator_func=cache_invalidator_func,
         stamp_urls_func=stamp_urls_func,
