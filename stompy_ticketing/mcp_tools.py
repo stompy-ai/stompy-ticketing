@@ -586,11 +586,11 @@ def register_ticketing_tools(
         link_type: Annotated[
             Optional[str],
             WithJsonSchema({"anyOf": [
-                {"title": "target_id", "type": "string", "enum": [t.value for t in LinkType]},
-                {"title": "context_label", "type": "string", "enum": [t.value for t in ContextLinkType]},
+                {"description": "target_id", "type": "string", "enum": [t.value for t in LinkType]},
+                {"description": "context_label", "type": "string", "enum": [t.value for t in ContextLinkType]},
                 {"type": "null"},
             ]}),
-            Field(description="Default related. For target_id use blocks, parent, related or duplicate. References is for context_label only."),
+            Field(description="Default related. Use references only with context_label."),
         ] = None,
         link_id: Optional[int] = None,
         project: Optional[str] = None,

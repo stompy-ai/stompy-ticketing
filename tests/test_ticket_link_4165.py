@@ -34,7 +34,7 @@ def test_link_type_schema_separates_targets():
     sdk.add_tool(tools["ticket_link"])
     schema = sdk._tool_manager.get_tool("ticket_link").parameters
     options = schema["properties"]["link_type"]["anyOf"]
-    choices = {o.get("title"): set(o["enum"]) for o in options if "enum" in o}
+    choices = {o.get("description"): set(o["enum"]) for o in options if "enum" in o}
     assert choices.get("target_id") == TICKET_TYPES
     assert "references" in choices["context_label"]
 
