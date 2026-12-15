@@ -75,7 +75,7 @@ class TestAddContextLink:
             context_version="latest",
             link_type=ContextLinkType.implements,
         )
-        result = svc.add_context_link(conn, SCHEMA, ticket_id=1, data=data)
+        result = svc.add_context_link(conn, SCHEMA, ticket_id=1, data=data, changed_by="107")
 
         assert result.id == 1
         assert result.ticket_id == 1
@@ -95,7 +95,7 @@ class TestAddContextLink:
         data = ContextLinkCreate(context_label="auth_rules")
 
         with pytest.raises(Exception, match="DB error"):
-            svc.add_context_link(conn, SCHEMA, ticket_id=1, data=data)
+            svc.add_context_link(conn, SCHEMA, ticket_id=1, data=data, changed_by="107")
 
         conn.rollback.assert_called_once()
 
@@ -107,7 +107,7 @@ class TestAddContextLink:
 
         svc = TicketService()
         data = ContextLinkCreate(context_label="api_spec")
-        result = svc.add_context_link(conn, SCHEMA, ticket_id=2, data=data)
+        result = svc.add_context_link(conn, SCHEMA, ticket_id=2, data=data, changed_by="107")
 
         assert result.link_type == "related"
 
@@ -118,7 +118,7 @@ class TestAddContextLink:
 
         svc = TicketService()
         data = ContextLinkCreate(context_label="auth_rules")
-        result = svc.add_context_link(conn, SCHEMA, ticket_id=1, data=data)
+        result = svc.add_context_link(conn, SCHEMA, ticket_id=1, data=data, changed_by="107")
 
         assert result.ticket_title is None
         assert result.ticket_status is None
@@ -132,10 +132,10 @@ class TestAddContextLink:
 class TestRemoveContextLink:
     def test_should_return_true_when_link_exists(self):
         conn, cursor = _mock_conn_and_cursor()
-        cursor.fetchone.return_value = {"id": 5}
+        cursor.fetchone.return_value = _make_context_link_row(id=5)
 
         svc = TicketService()
-        result = svc.remove_context_link(conn, SCHEMA, link_id=5)
+        result = svc.remove_context_link(conn, SCHEMA, link_id=5, changed_by="107")
 
         assert result is True
         conn.commit.assert_called_once()
@@ -145,7 +145,7 @@ class TestRemoveContextLink:
         cursor.fetchone.return_value = None
 
         svc = TicketService()
-        result = svc.remove_context_link(conn, SCHEMA, link_id=999)
+        result = svc.remove_context_link(conn, SCHEMA, link_id=999, changed_by="107")
 
         assert result is False
         conn.commit.assert_called_once()
@@ -156,7 +156,7 @@ class TestRemoveContextLink:
 
         svc = TicketService()
         with pytest.raises(Exception, match="DB error"):
-            svc.remove_context_link(conn, SCHEMA, link_id=1)
+            svc.remove_context_link(conn, SCHEMA, link_id=1, changed_by="107")
 
         conn.rollback.assert_called_once()
 

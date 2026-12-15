@@ -72,7 +72,7 @@ def test_list_still_separates_different_assignees_3544(conn):
 
 
 def test_claim_next_finds_a_ticket_assigned_in_another_case_3544(conn):
-    claimed = leases.claim_next(conn, SCHEMA, "ASTRA", {"agent_label": "astra"})
+    claimed = leases.claim_next(conn, SCHEMA, "ASTRA", {"account_id": 107, "agent_label": "astra"})
     row = claimed[0] if isinstance(claimed, tuple) else claimed
     assert row is not None and row["title"] in ("upper", "lower"), row  # never 'other'
 

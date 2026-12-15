@@ -3,7 +3,7 @@
 import pytest
 from mcp.server.fastmcp import FastMCP
 
-from tests.test_4109_context_requirements import links  # noqa: F401
+from tests.test_4109_context_requirements import authenticated_links, links  # noqa: F401
 from tests.test_cluster_c_fixes import _register
 
 TICKET_TYPES = {"blocks", "parent", "related", "duplicate"}
@@ -41,8 +41,8 @@ def test_link_type_schema_separates_targets():
 
 @pytest.mark.parametrize("door", ["mcp", "rest"])
 @pytest.mark.parametrize("kind", [*sorted(TICKET_TYPES), "references"])
-async def test_receipt_echoes_link_type(links, door, kind):
-    service, add = links
+async def test_receipt_echoes_link_type(authenticated_links, door, kind):
+    service, add = authenticated_links
     context = kind == "references"
     target = {"context_label": "rules"} if context else {"target_id": 2}
     result = await add(door, link_type=kind, **target)

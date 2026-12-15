@@ -179,7 +179,7 @@ class TestCreateTicket:
         conn, cur = _mock_conn_and_cursor(fetchone_value=row)
 
         data = TicketCreate(title="New task", type=TicketType.task)
-        result = self.service.create_ticket(conn, SCHEMA, data)
+        result = self.service.create_ticket(conn, SCHEMA, data, changed_by="107")
 
         assert result.status == "backlog"
         assert result.type == "task"
@@ -193,7 +193,7 @@ class TestCreateTicket:
         conn, cur = _mock_conn_and_cursor(fetchone_value=row)
 
         data = TicketCreate(title="Bug report", type=TicketType.bug)
-        result = self.service.create_ticket(conn, SCHEMA, data)
+        result = self.service.create_ticket(conn, SCHEMA, data, changed_by="107")
 
         assert result.status == "triage"
         assert result.type == "bug"
@@ -212,7 +212,7 @@ class TestCreateTicket:
             tags=["backend", "urgent"],
             metadata={"sprint": 5},
         )
-        result = self.service.create_ticket(conn, SCHEMA, data)
+        result = self.service.create_ticket(conn, SCHEMA, data, changed_by="107")
 
         assert result.tags == ["backend", "urgent"]
         assert result.metadata == {"sprint": 5}
@@ -225,7 +225,7 @@ class TestCreateTicket:
 
         data = TicketCreate(title="Will fail")
         with pytest.raises(Exception, match="DB error"):
-            self.service.create_ticket(conn, SCHEMA, data)
+            self.service.create_ticket(conn, SCHEMA, data, changed_by="107")
 
         conn.rollback.assert_called_once()
 
@@ -585,7 +585,7 @@ class TestLinks:
         cur.fetchone.side_effect = [None, raw_insert_row, target_ticket_row]  # None: no reverse blocks link
 
         data = TicketLinkCreate(target_id=2, link_type=LinkType.blocks)
-        result = self.service.add_link(conn, SCHEMA, 1, data)
+        result = self.service.add_link(conn, SCHEMA, 1, data, changed_by="107")
 
         assert result.source_id == 1
         assert result.target_id == 2
@@ -610,7 +610,7 @@ class TestLinks:
         cur.fetchone.side_effect = [None, raw_insert_row, target_ticket_row]  # None: no reverse blocks link
 
         data = TicketLinkCreate(target_id=2, link_type=LinkType.blocks)
-        result = self.service.add_link(conn, SCHEMA, 1, data)
+        result = self.service.add_link(conn, SCHEMA, 1, data, changed_by="107")
 
         assert result.target_title == "Implement auth"
         assert result.target_status == "in_progress"
@@ -633,7 +633,7 @@ class TestLinks:
         cur.fetchone.side_effect = [None, raw_insert_row, target_ticket_row]
 
         data = TicketLinkCreate(target_id=20, link_type=LinkType.related)
-        add_result = self.service.add_link(conn, SCHEMA, 10, data)
+        add_result = self.service.add_link(conn, SCHEMA, 10, data, changed_by="107")
 
         # Verify add response has the same fields list would have
         assert add_result.id == 5
@@ -645,9 +645,9 @@ class TestLinks:
         assert add_result.created_at == FIXED_TIME
 
     def test_remove_link_found(self):
-        conn, cur = _mock_conn_and_cursor(fetchone_value={"id": 1})
+        conn, cur = _mock_conn_and_cursor(fetchone_value=_make_link_row(id=1))
 
-        result = self.service.remove_link(conn, SCHEMA, 1)
+        result = self.service.remove_link(conn, SCHEMA, 1, changed_by="107")
 
         assert result is True
         conn.commit.assert_called_once()
@@ -655,7 +655,7 @@ class TestLinks:
     def test_remove_link_not_found(self):
         conn, cur = _mock_conn_and_cursor(fetchone_value=None)
 
-        result = self.service.remove_link(conn, SCHEMA, 999)
+        result = self.service.remove_link(conn, SCHEMA, 999, changed_by="107")
 
         assert result is False
 
@@ -1233,7 +1233,7 @@ class TestHistoryLinksConsistency:
         conn, cur = _mock_conn_and_cursor(fetchone_value=row)
 
         data = TicketCreate(title="New task", type=TicketType.task)
-        result = self.service.create_ticket(conn, SCHEMA, data)
+        result = self.service.create_ticket(conn, SCHEMA, data, changed_by="107")
 
         assert result.history is not None, "history should not be None"
         assert result.history == []
@@ -1246,7 +1246,7 @@ class TestHistoryLinksConsistency:
         conn, cur = _mock_conn_and_cursor(fetchone_value=row)
 
         data = TicketCreate(title="New task", type=TicketType.task)
-        result = self.service.create_ticket(conn, SCHEMA, data)
+        result = self.service.create_ticket(conn, SCHEMA, data, changed_by="107")
 
         assert result.links is not None, "links should not be None"
         assert result.links == []

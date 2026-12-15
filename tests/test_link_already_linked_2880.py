@@ -2,7 +2,7 @@
 reverse of a symmetric (related) link is the same link; directional reverse unchanged."""
 
 from contextlib import contextmanager
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -60,7 +60,7 @@ def _conn(**kw):
 
 
 def _add(conn, src, tgt, lt):
-    return TicketService().add_link(conn, "s", src, TicketLinkCreate(target_id=tgt, link_type=lt))
+    return TicketService().add_link(conn, "s", src, TicketLinkCreate(target_id=tgt, link_type=lt), changed_by="107")
 
 
 def test_service_refuses_reverse_related_as_already_linked_2880():
@@ -84,7 +84,7 @@ def test_service_same_direction_duplicate_carries_existing_id_2880():
 
 
 def test_mcp_reverse_related_is_already_linked_client_class_2880():
-    tools, _ = _register(db_factory=lambda n: _conn(reverse_id=9))
+    tools, _ = _register(actor_func=lambda: "107", db_factory=lambda n: _conn(reverse_id=9))
     out = parse_tool_response(_run(tools["ticket_link"](action="add", ticket_id=2, target_id=4, link_type="related")))
     assert out["error_type"] == "ALREADY_LINKED"
 
@@ -97,8 +97,9 @@ async def _post(conn, body, ticket=2):
     configure_routes(get_db_func=get_db)
     app = FastAPI()
     app.include_router(router)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
-        return await c.post(f"/projects/p/tickets/{ticket}/links", json=body)
+    with patch("stompy_ticketing.api_routes._actor_func", return_value="107"):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+            return await c.post(f"/projects/p/tickets/{ticket}/links", json=body)
 
 
 @pytest.mark.asyncio

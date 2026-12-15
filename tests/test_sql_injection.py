@@ -133,7 +133,7 @@ class TestServiceUsesIdentifier:
         conn, cur = _mock_conn_and_cursor(fetchone_value=row)
 
         data = TicketCreate(title="Test", type=TicketType.task)
-        self.service.create_ticket(conn, SAFE_SCHEMA, data)
+        self.service.create_ticket(conn, SAFE_SCHEMA, data, changed_by="107")
 
         _assert_uses_identifier(cur, SAFE_SCHEMA)
 
@@ -233,14 +233,14 @@ class TestServiceUsesIdentifier:
         cur.fetchone.side_effect = [None, insert_row, target_row]  # None: no reverse blocks link
 
         data = TicketLinkCreate(target_id=2, link_type=LinkType.blocks)
-        self.service.add_link(conn, SAFE_SCHEMA, 1, data)
+        self.service.add_link(conn, SAFE_SCHEMA, 1, data, changed_by="107")
 
         _assert_uses_identifier(cur, SAFE_SCHEMA)
 
     def test_remove_link_uses_identifier(self):
-        conn, cur = _mock_conn_and_cursor(fetchone_value={"id": 1})
+        conn, cur = _mock_conn_and_cursor(fetchone_value={"id": 1, "source_id": 1, "target_id": 2, "link_type": "related"})
 
-        self.service.remove_link(conn, SAFE_SCHEMA, 1)
+        self.service.remove_link(conn, SAFE_SCHEMA, 1, changed_by="107")
 
         _assert_uses_identifier(cur, SAFE_SCHEMA)
 
