@@ -38,10 +38,24 @@ class TicketRefError(ValueError):
     """A ticket reference that cannot be understood or resolved."""
 
 
+def same_project(ref_project, project, resolve_schema_func):
+    """Legacy callbacks return a physical schema, even after a rename."""
+    if ref_project == project:
+        return True
+    if project is None or ref_project is None or resolve_schema_func is None:
+        return False
+    try:
+        return resolve_schema_func(project) == ref_project
+    except Exception:
+        return False
+
+
 def coerce_ticket_ref(
     value: Union[int, str, None],
     current_project: Optional[str],
     resolve_prefix_func: Optional[Callable[[str], Optional[str]]] = None,
+    *,
+    scoped: Optional[Callable[[str, Optional[str]], Optional[str]]] = None,
 ) -> Tuple[Optional[str], Optional[int]]:
     """Normalize a ticket reference to ``(project, int_id)``.
 
@@ -70,6 +84,7 @@ def coerce_ticket_ref(
                 f"Ticket id {value} out of range (1..{_MAX_TICKET_ID})."
             )
         return current_project, value
+    explicit = current_project
     ref = value.strip()
     url = _parse_ticket_url(ref)
     if url is not None:
@@ -86,12 +101,18 @@ def coerce_ticket_ref(
             "(1311) or a prefixed id (STOMPY-1311)."
         )
     prefix, seq = m.group(1).upper(), int(m.group(2))
-    if resolve_prefix_func is None:
+    if scoped is None and resolve_prefix_func is None:
         raise TicketRefError(
             f"Prefixed ticket ids ({prefix}-{seq}) are not supported by this "
             "host — pass a numeric id with the project parameter instead."
         )
-    project = resolve_prefix_func(prefix)
+    if scoped is not None:
+        # A URL must not let a prefix steer an explicitly scoped request.
+        project = scoped(prefix, current_project)
+        if explicit is not None and explicit != current_project:
+            project = None
+    else:
+        project = resolve_prefix_func(prefix)
     if not project:
         raise TicketRefError(
             f"Unknown ticket prefix {prefix!r}. Check the id, or pass a "

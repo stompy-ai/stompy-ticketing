@@ -13,6 +13,7 @@ Stompy internals.
 """
 
 import json
+from functools import partial
 import time as _time
 
 from stompy_ticketing.cache_refresh import refresh_ticket_cache
@@ -30,7 +31,7 @@ from stompy_ticketing.errors import mcp_error, not_found_error, recoverable_erro
 from stompy_ticketing.leases import LeaseRefused
 from stompy_ticketing.archival import ArchiveRefused
 from stompy_ticketing.archive_actions import archive_action
-from stompy_ticketing.refs import TicketRefError, coerce_ticket_ref
+from stompy_ticketing.refs import TicketRefError, coerce_ticket_ref as coerce_ref, same_project
 from stompy_ticketing.ticket_projection import card_with_size as _card_with_size, get_view, status_change as _status_change
 from stompy_ticketing.ticket_answers import verified_creator
 from stompy_ticketing.ticket_display import _display_prefix, _url_project, display_answer
@@ -137,6 +138,7 @@ def register_ticketing_tools(
     destructive_annotations: Optional[Any] = None,
     cache_invalidator_func: Optional[Callable] = None,
     personal_actor_func: Optional[Callable] = None,
+    resolve_scoped_prefix_func: Optional[Callable] = None,
 ) -> None:
     """Register ticketing MCP tools on the given FastMCP instance.
 
@@ -222,17 +224,14 @@ def register_ticketing_tools(
         """Resolve project name to PostgreSQL schema name."""
         return resolve_schema_func(project_name) if resolve_schema_func else project_name
 
-    def _same_project(ref_project, project) -> bool:
-        """A prefix resolves to the project's SCHEMA; after a rename the caller's
-        current name differs from it. Same schema = same project (STOMPY-3912)."""
-        if ref_project == project:
-            return True
-        if project is None or ref_project is None or resolve_schema_func is None:
-            return False
-        try:
-            return resolve_schema_func(project) == ref_project
-        except Exception:  # an unresolvable name is a mismatch, refused below
-            return False
+    coerce_ticket_ref = partial(coerce_ref, scoped=resolve_scoped_prefix_func)
+
+    def _same_project(ref_project, project):
+        # Scoped resolvers return the checked address itself. Only legacy
+        # callbacks need the schema fallback for renamed projects (3912).
+        if resolve_scoped_prefix_func is not None:
+            return ref_project == project
+        return same_project(ref_project, project, resolve_schema_func)
 
     destructive = destructive_annotations if destructive_annotations is not None else {
         "readOnlyHint": False, "destructiveHint": True,
