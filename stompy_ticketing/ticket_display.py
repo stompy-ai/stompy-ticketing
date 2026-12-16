@@ -12,28 +12,35 @@ _display_prefix: contextvars.ContextVar = contextvars.ContextVar("_display_prefi
 _url_project: contextvars.ContextVar = contextvars.ContextVar("_url_project", default=None)
 
 
-def _decorate_display_ids(obj: Any, prefix, *, present: bool = True) -> Any:
-    """Recursively add display_id to anything that looks like a ticket dict.
-
-    Runs BEFORE the host's stamper (STOMPY-1929) so a card already carries the
-    display_id its address is built from.
-    """
+def _cards(obj, *, rest, present):
     if isinstance(obj, dict):
         if present:
             present_ticket_fields(obj)
-        if (
-            prefix
-            and isinstance(obj.get("id"), int)
-            and "title" in obj
-            and "status" in obj
-        ):
-            obj.setdefault("display_id", format_display_id(prefix, obj["id"]))
+        if isinstance(obj.get("id"), int) and "title" in obj and "status" in obj:
+            yield obj
         for key, value in obj.items():
-            _decorate_display_ids(value, prefix, present=present and key != "metadata")
+            if rest and key == "metadata":
+                continue
+            yield from _cards(value, rest=rest, present=present and key != "metadata")
     elif isinstance(obj, list):
-        for v in obj:
-            _decorate_display_ids(v, prefix, present=present)
+        for value in obj:
+            yield from _cards(value, rest=rest, present=present)
+
+
+def _decorate_display_ids(obj: Any, get_prefix, *, rest=False) -> Any:
+    """Resolve once at the first card, before the host stamps URLs (1929)."""
+    cards = _cards(obj, rest=rest, present=not rest)
+    for index, card in enumerate(cards):
+        if index == 0:
+            prefix = get_prefix()
+        if prefix:
+            card.setdefault("display_id", format_display_id(prefix, card["id"]))
     return obj
+
+
+def decorate_rest_tickets(payload, project, get_prefix):
+    """Use the addressed project without MCP presentation or ambient state."""
+    return _decorate_display_ids(payload, lambda: get_prefix(project), rest=True)
 
 
 def display_answer(data, creator):
@@ -42,7 +49,7 @@ def display_answer(data, creator):
         data = data.model_dump()
     elif hasattr(data, "dict"):
         data = data.dict()
-    data = _decorate_display_ids(present_answer(data), _display_prefix.get())
+    data = _decorate_display_ids(present_answer(data), _display_prefix.get)
     if creator is not None:
         data["ticket"]["created_by"] = creator
     return data
