@@ -689,8 +689,7 @@ class TicketService(ArchiveMixin, BoardMixin):
             # STOMPY-3275: a description write is a compare-and-swap on the text the
             # 2394 guard judged, so an append landing between the read and this write
             # conflicts instead of being erased (confirm or not).
-            guard_description = "description" in updates
-            if guard_description:
+            if "description" in updates:
                 where += " AND description IS NOT DISTINCT FROM %s"
                 values.append(current.get("description"))
 
@@ -708,8 +707,9 @@ class TicketService(ArchiveMixin, BoardMixin):
                 values,
             )
             updated_row = cur.fetchone()
-            if updated_row is None and (expected_updated_at is not None or guard_description):
-                # zero rows under the guard: gone, or moved — tell them which
+            if updated_row is None:
+                # No mutation means no history. A move can invalidate the status
+                # checked for a type change even without an updated_at guard.
                 cur.execute(
                     sql.SQL("SELECT updated_at FROM {}.tickets WHERE id = %s").format(
                         sql.Identifier(schema)
