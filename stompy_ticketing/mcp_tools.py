@@ -250,7 +250,7 @@ def register_ticketing_tools(
         ticket_id: Annotated[Optional[Union[int, str]], Field(description='Numeric ID, prefixed ID (PREFIX-123), or full ticket URL.')] = None,
         ticket_ids: Annotated[Optional[IdsArg], Field(description='Batch IDs as a list or comma-separated string; numeric or prefixed, all from one project.')] = None,
         confirm: Annotated[bool, Field(description='Execute delete or batch preview. On update, allow body replacement.')] = False,
-        resolution: Annotated[Optional[str], Field(description='close/batch_close: task done|cancelled; bug resolved|wont_fix; feature shipped|rejected; decision decided|deferred. Omit for first status; free text closes with first status and saves the note.')] = None,
+        resolution: Annotated[Optional[str], Field(description='Only close/batch_close. Task done|cancelled, bug resolved|wont_fix, feature shipped|rejected, decision decided|deferred. Omit for first status. Free text closes with first status and saves a note.')] = None,
         limit: Annotated[Optional[PageInteger], Field(description='history: default 50, max 200; list: default 20, max 200; aggregate lists: 1-100 total tickets.')] = None,
         offset: Annotated[Optional[PageInteger], Field(description='Rows to skip in list or history. Default 0.')] = None,
         include_archived: bool = False,
@@ -315,6 +315,13 @@ def register_ticketing_tools(
                 return mcp_error(
                     "INVALID_ARGUMENT",
                     f"grep must be at most {MAX_GREP_LENGTH} characters; shorten the glob.",
+                )
+            if action in ("move", "batch_move") and resolution is not None:
+                return mcp_error(
+                    "INVALID_ARGUMENT",
+                    "Use status without resolution for move or batch_move. "
+                    "Use append with description to record a rationale, or close with "
+                    "a free-text resolution to save a note and use the default terminal status.",
                 )
             # Dual-format ref coercion (design 2026-07-27): a prefixed id
             # resolves its own project and OVERRIDES the project param —
