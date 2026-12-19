@@ -13,7 +13,7 @@ PATH = "/projects/demo/tickets/2"
 
 
 def test_type_edit_losing_to_move_returns_conflict_without_phantom_history(world):
-    # Both bug and task admit in_progress. Only bug admits resolved.
+    # Both bug and task admit in_progress. Only bug admits wont_fix.
     world.query("UPDATE tickets SET status='in_progress' WHERE id=2")
     with (
         TestClient(world.client.app, raise_server_exceptions=False) as client,
@@ -36,18 +36,18 @@ def test_type_edit_losing_to_move_returns_conflict_without_phantom_history(world
         else:
             pytest.fail("the second connection never waited for the mover")
         api_routes._service.transition_ticket(
-            mover, world.schema, 2, "resolved", changed_by="108"
+            mover, world.schema, 2, "wont_fix", changed_by="108"
         )
         response = edit.result(timeout=10)
 
     (ticket,) = world.query("SELECT type, status, updated_at FROM tickets WHERE id=2")
-    assert (ticket["type"], ticket["status"]) == ("bug", "resolved")
+    assert (ticket["type"], ticket["status"]) == ("bug", "wont_fix")
     history = world.query(
         "SELECT field_name, old_value, new_value FROM ticket_history WHERE ticket_id=2 ORDER BY id"
     )
     assert (response.status_code, [tuple(row.values()) for row in history]) == (
         409,
-        [("status", "in_progress", "resolved")],
+        [("status", "in_progress", "wont_fix")],
     )
     detail = response.json()["detail"]
     assert detail["error_code"] == "CONFLICT"

@@ -156,9 +156,9 @@ def test_park_retry_does_not_replace_existing_reason_or_revisit_date(move):
     move.maintenance.assert_not_called()
 
 
-async def bug_move(move, current_status):
+async def bug_move(move, current_status, target="resolved"):
     row = _make_ticket_row(
-        type="bug", status="resolved", metadata='{"reporter_email":"reporter@example.test"}'
+        type="bug", status=target, metadata='{"reporter_email":"reporter@example.test"}'
     )
     move.cur.fetchone.side_effect = [{**row, "status": current_status}, row]
     notify = Mock()
@@ -172,17 +172,17 @@ async def bug_move(move, current_status):
     register_ticketing_tools(manager, connection, lambda project: None, lambda project: project,
                             resolve_schema_func=lambda project: "mcp_global", notify_resolution_func=notify)
     payload = parse_tool_response(await manager._tool_manager.call_tool("ticket", {
-        "action": "move", "ticket_id": 1, "status": "resolved", "project": "demo",
+        "action": "move", "ticket_id": 1, "status": target, "project": "demo",
     }))
     return payload, notify
 
 
 @pytest.mark.asyncio
 async def test_control_real_terminal_bug_move_still_notifies_and_reports_transition(move):
-    payload, notify = await bug_move(move, "in_progress")
+    payload, notify = await bug_move(move, "in_progress", "wont_fix")
     assert payload.get("action") == "transitioned" and "message" not in payload, payload
     notify.assert_called_once_with(report={"id": 1, "title": "Test ticket", "user_email": "reporter@example.test"},
-                                   new_status="resolved")
+                                   new_status="wont_fix")
     move.conn.commit.assert_called_once()
     move.maintenance.assert_called_once()
 

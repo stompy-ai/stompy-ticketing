@@ -188,15 +188,15 @@ async def test_stale_confirm_and_missing_actor(world, door):
 @pytest.mark.parametrize("door", ["mcp", "rest"])
 async def test_direct_and_reopen(world, door):
     w = world
-    await w.call(door, "move", status="resolved")
+    await w.call(door, "move", status="wont_fix")
     assert w.query("SELECT closed_at FROM tickets WHERE id=1")[0]["closed_at"]
     await w.call(door, "move", status="confirmed")
     await w.call(door, "move", status="confirmed")
     assert w.query("SELECT closed_at FROM tickets WHERE id=1")[0]["closed_at"] is None
     changes = w.query("SELECT * FROM ticket_history WHERE field_name='status' ORDER BY id")
     assert [(r["old_value"], r["new_value"], r["changed_by"]) for r in changes] == [
-        ("triage", "resolved", "107"),
-        ("resolved", "confirmed", "107"),
+        ("triage", "wont_fix", "107"),
+        ("wont_fix", "confirmed", "107"),
     ]
 
 
@@ -217,7 +217,7 @@ async def test_valid_step_control(world, door):
 
 
 async def test_close_is_one_event(world):
-    await world.call("mcp", "close", resolution="fixed by a patch")
+    await world.call("mcp", "close", resolution="fixed by a patch in PR #2123")
     rows = world.query("SELECT old_value,new_value FROM ticket_history WHERE field_name='status'")
     assert rows == [{"old_value": "triage", "new_value": "resolved"}]
     assert (
@@ -230,23 +230,23 @@ def test_batch_preview_and_confirm(world):
     w = world
     w.query("UPDATE tickets SET type='task',status='backlog' WHERE id=2")
     url = "/projects/demo/tickets/batch/move"
-    args = {"ticket_ids": [1, 2], "status": "resolved"}
+    args = {"ticket_ids": [1, 2], "status": "wont_fix"}
     before = w.query("SELECT * FROM ticket_history")
     for confirm in [False, True]:
         result = w.client.post(url, json=dict(args, confirm=confirm)).json()
         assert (result["succeeded"], result["failed"]) == (1, 1)
-        assert "resolved" in result["results"][1]["error"]
+        assert "wont_fix" in result["results"][1]["error"]
         if not confirm:
             assert w.query("SELECT * FROM ticket_history") == before
     assert w.query("SELECT ticket_id,new_value FROM ticket_history WHERE field_name='status'") == [
-        {"ticket_id": 1, "new_value": "resolved"}
+        {"ticket_id": 1, "new_value": "wont_fix"}
     ]
 
 
 def test_batch_close_has_no_synthetic_steps(world):
     url = "/projects/demo/tickets/batch/close"
     assert (
-        world.client.post(url, json={"ticket_ids": [1, 2], "confirm": True}).json()["succeeded"]
+        world.client.post(url, json={"ticket_ids": [1, 2], "confirm": True, "note": "Fixed in PR #2123"}).json()["succeeded"]
         == 2
     )
     assert (
@@ -258,7 +258,7 @@ def test_batch_close_has_no_synthetic_steps(world):
 async def test_note_and_status_roll_back_together(world):
     world.query("""ALTER TABLE ticket_history ADD CONSTRAINT refuse_note
         CHECK (field_name <> 'description_appended') NOT VALID""")
-    await world.call("mcp", "close", resolution="this note will fail")
+    await world.call("mcp", "close", resolution="this note will fail PR #2123")
     assert world.query("SELECT status FROM tickets WHERE id=1")[0]["status"] == "triage"
     assert not world.query("SELECT * FROM ticket_history WHERE field_name='status'")
 

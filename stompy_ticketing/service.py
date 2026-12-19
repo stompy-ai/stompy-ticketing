@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 from psycopg2 import IntegrityError, sql
+from stompy_ticketing import merge_evidence
 from stompy_ticketing.history import GUARDIAN_ACTOR, lock_tickets, record_change, record_edge, require_actor, unlink
 from stompy_ticketing.archival import ArchiveMixin
 from stompy_ticketing.board_view import BoardMixin, context_links_present
@@ -773,7 +774,7 @@ class TicketService(ArchiveMixin, BoardMixin):
             InvalidTransitionError: If transition is not allowed.
             ParkArgumentError: Park without a reason / bad revisit_by.
         """
-        from stompy_ticketing.ticket_transition import read_current, unchanged_response
+        from stompy_ticketing.ticket_transition import ClosingTransaction, read_current, unchanged_response
 
         cur = conn.cursor()
         try:
@@ -790,6 +791,8 @@ class TicketService(ArchiveMixin, BoardMixin):
 
             # Validate transition
             validate_transition(ticket_type, current_status, target_status)
+            note = conn.closing_note if isinstance(conn, ClosingTransaction) else None
+            merge_evidence.require_evidence(ticket_type, target_status, note)
 
             now = time.time()
             closed_at = now if target_status in get_terminal_statuses(ticket_type) else None
@@ -898,6 +901,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         from stompy_ticketing.ticket_transition import apply_close
 
         final = target or POSITIVE_TERMINALS[ticket_type]
+        merge_evidence.require_evidence(ticket_type, final, note)
         return apply_close(self, conn, schema, ticket_id, final, changed_by,
                            _closing_note_text(note, final) if note else None)
 
@@ -1160,6 +1164,10 @@ class TicketService(ArchiveMixin, BoardMixin):
                     dry_run=not confirm,
                 )
 
+        refused = merge_evidence.preflight(conn, schema, ticket_ids, confirm, target=target_status)
+        if refused is not None:
+            return refused
+
         results: List[BatchItemResult] = []
         succeeded = 0
         failed = 0
@@ -1267,6 +1275,12 @@ class TicketService(ArchiveMixin, BoardMixin):
                 )],
                 dry_run=not confirm,
             )
+
+        refused = merge_evidence.preflight(
+            conn, schema, ticket_ids, confirm, resolution=resolution, terminals=get_terminal_statuses("bug"),
+        )
+        if refused is not None:
+            return refused
 
         results: List[BatchItemResult] = []
         succeeded = 0

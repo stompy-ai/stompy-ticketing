@@ -250,7 +250,7 @@ def register_ticketing_tools(
         ticket_id: Annotated[Optional[Union[int, str]], Field(description='Numeric ID, prefixed ID (PREFIX-123), or full ticket URL.')] = None,
         ticket_ids: Annotated[Optional[IdsArg], Field(description='Batch IDs as a list or comma-separated string; numeric or prefixed, all from one project.')] = None,
         confirm: Annotated[bool, Field(description='Execute delete or batch preview. On update, allow body replacement.')] = False,
-        resolution: Annotated[Optional[str], Field(description='Only close/batch_close. Task done|cancelled, bug resolved|wont_fix, feature shipped|rejected, decision decided|deferred. Omit for first status. Free text closes with first status and saves a note.')] = None,
+        resolution: Annotated[Optional[str], Field(description='close/batch_close: done|cancelled, resolved|wont_fix, shipped|rejected, decided|deferred. Text saves a note with default status. Resolving bugs needs a SHA, PR or no_code_change reason.')] = None,
         limit: Annotated[Optional[PageInteger], Field(description='history: default 50, max 200; list: default 20, max 200; aggregate lists: 1-100 total tickets.')] = None,
         offset: Annotated[Optional[PageInteger], Field(description='Rows to skip in list or history. Default 0.')] = None,
         include_archived: bool = False,
