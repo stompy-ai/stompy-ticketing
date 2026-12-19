@@ -11,11 +11,12 @@ STOMPY-1589 removed it in 0.7.1 rather than keep a dead twin.
 The router receives the DB connection via FastAPI dependency injection.
 """
 
-from typing import Callable, List, Optional
+from typing import Annotated, Callable, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from stompy_ticketing.cache_refresh import refresh_ticket_cache
+from stompy_ticketing.refs import TICKET_REF_RE, TicketRefError, coerce_ticket_ref
 from stompy_ticketing.history import GUARDIAN_ACTOR
 from stompy_ticketing.models import (
     BatchCloseRequest,
@@ -53,6 +54,7 @@ _resolve_schema: Optional[Callable] = None
 _on_ticket_write: Optional[Callable] = None
 _actor_func: Optional[Callable] = None
 _history_access: Optional[Callable] = None
+_resolve_scoped_prefix: Optional[Callable] = None
 
 
 def configure_routes(
@@ -61,6 +63,7 @@ def configure_routes(
     cache_invalidator_func: Optional[Callable] = None,
     actor_func: Optional[Callable] = None,
     history_access_func: Optional[Callable] = None,
+    resolve_scoped_prefix_func: Optional[Callable] = None,
 ) -> None:
     """Configure the router with database access functions.
 
@@ -69,6 +72,7 @@ def configure_routes(
             DB connection. require_write=True enforces the host's
             shared-project write-role gate (STOMPY-1423/1432); every call
             site in this module passes it explicitly.
+        resolve_scoped_prefix_func: Verify (prefix, addressed project) for this caller.
         resolve_schema_func: Function(name) -> schema name. If None, uses name directly.
         cache_invalidator_func: Optional function(project) called after ticket
             writes to invalidate REST response caches. No-op if None.
@@ -81,9 +85,32 @@ def configure_routes(
     _get_db_for_project = get_db_func
     _resolve_schema = resolve_schema_func
     _on_ticket_write = cache_invalidator_func
-    global _history_access
+    global _history_access, _resolve_scoped_prefix
+    _resolve_scoped_prefix = resolve_scoped_prefix_func
     _history_access = history_access_func
     _actor_func = actor_func
+
+
+def _path_ticket_id(name: str, ticket_id: str) -> int:
+    """Resolve before admission. A path segment cannot redirect to a different project."""
+    display = TICKET_REF_RE.fullmatch(ticket_id)
+    if not display and not (ticket_id.isascii() and ticket_id.isdecimal()):
+        raise HTTPException(422, detail="Expected a numeric ticket id or PREFIX-n.")
+    try:
+        project, number = coerce_ticket_ref(ticket_id, name, scoped=_resolve_scoped_prefix)
+    except TicketRefError as exc:
+        if display:
+            raise HTTPException(404, detail="Ticket not found") from exc
+        raise HTTPException(422, detail=str(exc)) from exc
+    if project != name:
+        raise HTTPException(404, detail="Ticket not found")
+    if not number:
+        raise HTTPException(422, detail="Expected a positive ticket id.")
+    return number
+
+
+# A synchronous dependency keeps the host's registry lookup off the event loop.
+RestTicketId = Annotated[int, Depends(_path_ticket_id)]
 
 
 def _actor() -> Optional[str]:
@@ -258,7 +285,7 @@ async def list_tags(
 
 
 @router.get("/{ticket_id}", response_model=TicketResponse)
-async def get_ticket(name: str, ticket_id: int):
+async def get_ticket(name: str, ticket_id: RestTicketId):
     """Get a ticket by ID with history and links."""
     _require_db()
     schema = _get_schema(name)
@@ -275,7 +302,7 @@ async def get_ticket(name: str, ticket_id: int):
 
 
 @router.put("/{ticket_id}", response_model=TicketResponse)
-async def update_ticket(name: str, ticket_id: int, body: TicketUpdate):
+async def update_ticket(name: str, ticket_id: RestTicketId, body: TicketUpdate):
     """Update ticket fields (not status - use /move for that)."""
     _require_db()
     schema = _get_schema(name)
@@ -318,7 +345,7 @@ async def update_ticket(name: str, ticket_id: int, body: TicketUpdate):
 
 
 @router.post("/{ticket_id}/move", response_model=TicketResponse)
-async def transition_ticket(name: str, ticket_id: int, body: TicketTransition):
+async def transition_ticket(name: str, ticket_id: RestTicketId, body: TicketTransition):
     """Transition a ticket to a new status to any valid status for its type."""
     _require_db()
     schema = _get_schema(name)
@@ -348,7 +375,7 @@ async def transition_ticket(name: str, ticket_id: int, body: TicketTransition):
 
 
 @router.post("/{ticket_id}/links", response_model=TicketLinkResponse, status_code=status.HTTP_201_CREATED)
-async def add_link(name: str, ticket_id: int, body: TicketLinkCreate | ContextLinkCreate):
+async def add_link(name: str, ticket_id: RestTicketId, body: TicketLinkCreate | ContextLinkCreate):
     """Link to one target_id (ticket) or context_label (requires, latest or pinned)."""
     _require_db()
     schema = _get_schema(name)
@@ -366,7 +393,7 @@ async def add_link(name: str, ticket_id: int, body: TicketLinkCreate | ContextLi
 
 
 @router.get("/{ticket_id}/links", response_model=List[TicketLinkResponse])
-async def list_links(name: str, ticket_id: int):
+async def list_links(name: str, ticket_id: RestTicketId):
     """List all links for a ticket: ticket links, then context links (kind field)."""
     _require_db()
     schema = _get_schema(name)
@@ -375,7 +402,7 @@ async def list_links(name: str, ticket_id: int):
 
 
 @router.delete("/{ticket_id}/links/{link_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def remove_link(name: str, ticket_id: int, link_id: int):
+async def remove_link(name: str, ticket_id: RestTicketId, link_id: int):
     """Remove a ticket link."""
     _require_db()
     schema = _get_schema(name)
@@ -391,7 +418,7 @@ async def remove_link(name: str, ticket_id: int, link_id: int):
 
 
 @router.delete("/{ticket_id}")
-def delete_project_ticket(name: str, ticket_id: int, confirm: bool = False,
+def delete_project_ticket(name: str, ticket_id: RestTicketId, confirm: bool = False,
                           expected_updated_at: Optional[float] = None):
     """Preview removal, or explicitly confirm and retain an owner/admin audit record."""
     from stompy_ticketing.ticket_audit import AuditRefusal, delete_ticket
@@ -409,7 +436,7 @@ def delete_project_ticket(name: str, ticket_id: int, confirm: bool = False,
 
 
 @router.get("/{ticket_id}/history")
-def project_ticket_history(name: str, ticket_id: int, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+def project_ticket_history(name: str, ticket_id: RestTicketId, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
     """Owner/admin audit lookup by ID, including deleted tickets."""
     from stompy_ticketing.ticket_audit import AuditRefusal, read_history
 
