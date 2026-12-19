@@ -225,7 +225,7 @@ class TestBatchClose:
             {"type": "bug", "status": "confirmed"},      # -> in_progress -> resolved
         ]
 
-        result = svc.batch_close(conn, SCHEMA, [1, 2])
+        result = svc.batch_close(conn, SCHEMA, [1, 2], resolution="Fixed in PR #2123")
 
         assert result.dry_run is True
         assert result.total == 2
@@ -252,36 +252,20 @@ class TestBatchClose:
         assert result.results[0].old_status == "done"
         assert result.results[0].new_status == "done"
 
-    def test_confirm_mode_walks_intermediate_states(self):
-        """confirm=True should transition through intermediate states to reach positive terminal.
-
-        Bug at triage: BFS now prefers positive terminal (resolved) over wont_fix (#163).
-        Path: triage -> confirmed -> in_progress -> resolved (3 steps).
-        """
+    def test_confirm_mode_closes_from_triage_with_evidence(self):
         conn, cur = _mock_conn_and_cursor()
-        svc = TicketService()
-
-        # Bug at triage -> confirmed -> in_progress -> resolved (positive path)
-        cur.fetchone.side_effect = [
-            # batch_close SELECT
-            {"type": "bug", "status": "triage"},
-            # transition triage -> confirmed
-            _make_ticket_row(id=1, type="bug", status="triage"),
-            _make_ticket_row(id=1, type="bug", status="confirmed"),
-            # transition confirmed -> in_progress
-            _make_ticket_row(id=1, type="bug", status="confirmed"),
-            _make_ticket_row(id=1, type="bug", status="in_progress"),
-            # transition in_progress -> resolved
-            _make_ticket_row(id=1, type="bug", status="in_progress"),
-            _make_ticket_row(id=1, type="bug", status="resolved", closed_at=FIXED_TIME),
-        ]
-        cur.fetchall.return_value = []  # history queries
-
-        result = svc.batch_close(conn, SCHEMA, [1], confirm=True)
-
+        start = _make_ticket_row(id=1, type="bug", status="triage")
+        end = _make_ticket_row(id=1, type="bug", status="resolved", closed_at=FIXED_TIME)
+        # Batch lookup, locked close, transition read/update, note update.
+        cur.fetchone.side_effect = [start, start, start, end, end]
+        result = TicketService().batch_close(
+            conn, SCHEMA, [1], confirm=True, resolution="Fixed in PR #2123"
+        )
         assert result.dry_run is False
         assert result.succeeded == 1
+        assert result.results[0].old_status == "triage"
         assert result.results[0].new_status == "resolved"
+        assert result.results[0].note_kept is True
 
     def test_confirm_mode_with_negative_resolution(self):
         """confirm=True with resolution=wont_fix should use the shortest path to wont_fix."""
@@ -304,30 +288,20 @@ class TestBatchClose:
         assert result.succeeded == 1
         assert result.results[0].new_status == "wont_fix"
 
-    def test_confirm_mode_multi_step_close(self):
-        """confirm=True with a ticket requiring multiple transitions."""
+    def test_confirm_mode_closes_from_confirmed_with_evidence(self):
         conn, cur = _mock_conn_and_cursor()
-        svc = TicketService()
-
-        # Bug at confirmed: confirmed -> in_progress -> resolved (2 steps)
-        cur.fetchone.side_effect = [
-            # batch_close SELECT
-            {"type": "bug", "status": "confirmed"},
-            # transition_ticket for confirmed -> in_progress
-            _make_ticket_row(id=1, type="bug", status="confirmed"),
-            _make_ticket_row(id=1, type="bug", status="in_progress"),
-            # transition_ticket for in_progress -> resolved
-            _make_ticket_row(id=1, type="bug", status="in_progress"),
-            _make_ticket_row(id=1, type="bug", status="resolved", closed_at=FIXED_TIME),
-        ]
-        cur.fetchall.return_value = []
-
-        result = svc.batch_close(conn, SCHEMA, [1], confirm=True)
-
+        start = _make_ticket_row(id=1, type="bug", status="confirmed")
+        end = _make_ticket_row(id=1, type="bug", status="resolved", closed_at=FIXED_TIME)
+        # Batch lookup, locked close, transition read/update, note update.
+        cur.fetchone.side_effect = [start, start, start, end, end]
+        result = TicketService().batch_close(
+            conn, SCHEMA, [1], confirm=True, resolution="Fixed in PR #2123"
+        )
         assert result.dry_run is False
         assert result.succeeded == 1
         assert result.results[0].old_status == "confirmed"
         assert result.results[0].new_status == "resolved"
+        assert result.results[0].note_kept is True
 
     def test_missing_ticket_in_batch_close(self):
         """Missing tickets should be reported as failed."""

@@ -47,7 +47,13 @@ Full CRUD API mounted at `/projects/{name}/tickets` for programmatic access and 
 
 ### 4 Ticket Types with State Machines
 
-You can move directly to any status defined for the ticket type. The diagrams suggest a workflow. Entering parked requires a reason.
+The diagrams suggest a workflow. Entering parked requires a reason.
+To resolve a bug, use close or batch_close with a commit SHA, PR number or URL,
+or an explicit reason such as `no_code_change: duplicate`. For a fix elsewhere,
+include a reference such as `no_code_change: fixed elsewhere in DEMO-12`.
+The service checks the text locally and saves it with the close. Moves cannot
+carry that note. Missing evidence refuses the entire batch before writes and
+lists the affected bug IDs. A bug closed as `wont_fix` needs no evidence.
 
 ### Full-Text Search
 
@@ -168,8 +174,8 @@ ticket(action="get", ticket_id=1)
 # Update fields (not status -- use move for that)
 ticket(action="update", ticket_id=1, assignee="alice", priority="urgent")
 
-# Close directly with the default terminal status
-ticket(action="close", ticket_id=1)
+# Close with the default terminal status and retain the reference
+ticket(action="close", ticket_id=1, resolution="Fixed in PR #42")
 
 # Preview deletion, then confirm after reviewing the impact
 ticket(action="delete", ticket_id=1)

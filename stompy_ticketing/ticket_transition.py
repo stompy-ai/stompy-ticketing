@@ -29,8 +29,9 @@ def unchanged_response(service, cur, schema, current, target_status, reason, rev
 class ClosingTransaction:
     """Let the outer close commit the status and the note together."""
 
-    def __init__(self, conn):
+    def __init__(self, conn, closing_note=None):
         self.conn = conn
+        self.closing_note = closing_note
 
     def __getattr__(self, name):
         return getattr(self.conn, name)
@@ -45,7 +46,7 @@ class ClosingTransaction:
 def apply_close(service, conn, schema, ticket_id, status, actor, note):
     if not note:
         return service.transition_ticket(conn, schema, ticket_id, status, actor)
-    tx = ClosingTransaction(conn)
+    tx = ClosingTransaction(conn, closing_note=note)
     try:
         service.transition_ticket(tx, schema, ticket_id, status, actor)
         result = service.append_description(tx, schema, ticket_id, note, changed_by=actor)

@@ -217,7 +217,7 @@ async def batch_move(name: str, body: BatchMoveRequest):
             reason=body.reason,
             revisit_by=body.revisit_by,
         )
-    if body.confirm:
+    if body.confirm and result.succeeded:
         _invalidate_ticket_cache(name)
     return redact_payload(result)
 
@@ -239,7 +239,7 @@ async def batch_close(name: str, body: BatchCloseRequest):
             changed_by=_actor(),
             resolution=body.note,  # kept as the closing note (STOMPY-2095), never the actor
         )
-    if body.confirm:
+    if body.confirm and result.succeeded:
         _invalidate_ticket_cache(name)
     return redact_payload(result)
 
