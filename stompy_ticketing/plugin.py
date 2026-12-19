@@ -100,6 +100,7 @@ def register_plugin(
 
     # 2. Configure and include REST API routes
     configure_routes(
+        resolve_scoped_prefix_func=resolve_scoped_prefix_func,
         get_db_func=get_db_func,
         resolve_schema_func=resolve_schema_func,
         cache_invalidator_func=cache_invalidator_func,
