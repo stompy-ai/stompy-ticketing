@@ -139,6 +139,7 @@ def register_ticketing_tools(
     cache_invalidator_func: Optional[Callable] = None,
     personal_actor_func: Optional[Callable] = None,
     resolve_scoped_prefix_func: Optional[Callable] = None,
+    resolve_url_project_func: Optional[Callable] = None,
 ) -> None:
     """Register ticketing MCP tools on the given FastMCP instance.
 
@@ -224,7 +225,9 @@ def register_ticketing_tools(
         """Resolve project name to PostgreSQL schema name."""
         return resolve_schema_func(project_name) if resolve_schema_func else project_name
 
-    coerce_ticket_ref = partial(coerce_ref, scoped=resolve_scoped_prefix_func)
+    coerce_ticket_ref = partial(
+        coerce_ref, scoped=resolve_scoped_prefix_func, address=resolve_url_project_func
+    )
 
     def _same_project(ref_project, project):
         # Scoped resolvers return the checked address itself. Only legacy
@@ -248,7 +251,7 @@ def register_ticketing_tools(
         assignee: Optional[str] = None,
         tags: Annotated[Optional[TagsArg], Field(description='A list of tags or a comma-separated string.')] = None,
         ticket_id: Annotated[Optional[Union[int, str]], Field(description='Numeric ID, prefixed ID (PREFIX-123), or full ticket URL.')] = None,
-        ticket_ids: Annotated[Optional[IdsArg], Field(description='Batch IDs as a list or comma-separated string; numeric or prefixed, all from one project.')] = None,
+        ticket_ids: Annotated[Optional[IdsArg], Field(description='Batch IDs as a list or comma-separated string; numeric, prefixed or ticket URLs, all from one project.')] = None,
         confirm: Annotated[bool, Field(description='Execute delete or batch preview. On update, allow body replacement.')] = False,
         resolution: Annotated[Optional[str], Field(description='Only close/batch_close. Task done|cancelled, bug resolved|wont_fix, feature shipped|rejected, decision decided|deferred. Omit for first status. Free text closes with first status and saves a note.')] = None,
         limit: Annotated[Optional[PageInteger], Field(description='history: default 50, max 200; list: default 20, max 200; aggregate lists: 1-100 total tickets.')] = None,
@@ -643,11 +646,11 @@ def register_ticketing_tools(
         _lk_prefix_token = None
         try:
             _src_project, ticket_id = coerce_ticket_ref(ticket_id, project, resolve_prefix_func)
-            _tgt_project, target_id = coerce_ticket_ref(target_id, project, resolve_prefix_func)
             if not _same_project(_src_project, project):
                 if project is not None:
                     return mcp_error('PROJECT_MISMATCH', f"Source ref belongs to project '{_src_project}' but project='{project}' was passed.")
                 project = _src_project
+            _tgt_project, target_id = coerce_ticket_ref(target_id, project, resolve_prefix_func)
             if target_id is not None and not _same_project(_tgt_project, project):
                 # minimal: cross-project links need a target_ref column on
                 # ticket_links (FKs are per-schema). Explicit refusal, not a

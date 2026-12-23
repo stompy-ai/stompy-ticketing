@@ -9,17 +9,18 @@ A ticket reference arrives as one of:
                     Case-insensitive on input, canonical form is UPPER.
 - a ticket URL    → the address a human was emailed (STOMPY-1929):
                     https://<stompy host>/dashboard/projects/<project>/tickets/<ref>
-                    The URL names its own project, so it wins over the passed
-                    one — that is the whole point of a link.
+                    https://<stompy host>/@<handle>/<project>/t/<ref>
+                    Scoped callers refuse conflicting explicit addresses.
 
 Display ids are ``{PREFIX}-{seq}``. The underlying per-project SERIAL id is
 unchanged — the prefix supplies global uniqueness, the seq stays small and
 chronological within its project.
 """
 
+import os
 import re
 from typing import Callable, Optional, Tuple, Union
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 # Prefix: starts with a letter, alnum, max 10 — mirrors the host-side CHECK
 # constraint on project_metadata.ticket_prefix. Seq: plain digits.
@@ -36,6 +37,10 @@ _DASHBOARD_PREFIX = "/dashboard/projects/"
 
 class TicketRefError(ValueError):
     """A ticket reference that cannot be understood or resolved."""
+
+
+class TicketProjectMismatch(TicketRefError):
+    """The supplied ticket URL and explicit project name different addresses."""
 
 
 def same_project(ref_project, project, resolve_schema_func):
@@ -55,6 +60,7 @@ def coerce_ticket_ref(
     current_project: Optional[str],
     resolve_prefix_func: Optional[Callable[[str], Optional[str]]] = None,
     *,
+    address: Optional[Callable[[str, Optional[str]], Optional[str]]] = None,
     scoped: Optional[Callable[[str, Optional[str]], Optional[str]]] = None,
 ) -> Tuple[Optional[str], Optional[int]]:
     """Normalize a ticket reference to ``(project, int_id)``.
@@ -80,15 +86,22 @@ def coerce_ticket_ref(
         )
     if isinstance(value, int):
         if not 1 <= value <= _MAX_TICKET_ID:
-            raise TicketRefError(
-                f"Ticket id {value} out of range (1..{_MAX_TICKET_ID})."
-            )
+            raise TicketRefError(f"Ticket id {value} out of range (1..{_MAX_TICKET_ID}).")
         return current_project, value
     explicit = current_project
     ref = value.strip()
     url = _parse_ticket_url(ref)
     if url is not None:
-        current_project, ref = url
+        name, ref, owner = url
+        current_project = (
+            address(name, owner) if address else (f"{owner}/{name}" if owner else name)
+        )
+        if not current_project:
+            raise TicketRefError("Ticket not found.")
+        if (address or scoped) and explicit is not None and explicit != current_project:
+            raise TicketProjectMismatch(
+                f"Ticket URL names project '{current_project}' but project='{explicit}' was passed."
+            )
     if _DIGITS_RE.match(ref):
         seq = int(ref)
         if seq < 1:
@@ -101,6 +114,8 @@ def coerce_ticket_ref(
             "(1311) or a prefixed id (STOMPY-1311)."
         )
     prefix, seq = m.group(1).upper(), int(m.group(2))
+    if url is not None and seq < 1:
+        raise TicketRefError(f"Ticket id {seq} out of range (1..{_MAX_TICKET_ID}).")
     if scoped is None and resolve_prefix_func is None:
         raise TicketRefError(
             f"Prefixed ticket ids ({prefix}-{seq}) are not supported by this "
@@ -109,11 +124,9 @@ def coerce_ticket_ref(
     if scoped is not None:
         # A URL must not let a prefix steer an explicitly scoped request.
         project = scoped(prefix, current_project)
-        if explicit is not None and explicit != current_project:
-            project = None
     else:
         project = resolve_prefix_func(prefix)
-    if not project:
+    if not project or (url is not None and current_project != project):
         raise TicketRefError(
             f"Unknown ticket prefix {prefix!r}. Check the id, or pass a "
             "numeric id with the project parameter."
@@ -129,39 +142,57 @@ def format_display_id(prefix: Optional[str], ticket_id: int) -> str:
     return f"{prefix.upper()}-{ticket_id}" if prefix else str(ticket_id)
 
 
-def _parse_ticket_url(value: str) -> Optional[Tuple[str, str]]:
-    """``(project, ref)`` for a Stompy ticket URL, else None.
+def _segment(raw: str, *, decoded: bool = False) -> str:
+    try:
+        value = raw if decoded else unquote(raw, errors="strict")
+    except UnicodeError as exc:
+        raise TicketRefError("Invalid ticket URL encoding.") from exc
+    if (
+        not value
+        or value != value.strip()
+        or value in {".", ".."}
+        or any(c in value for c in "/\\")
+        or not value.isprintable()
+        or (not decoded and re.search(r"%(?![a-fA-F0-9]{2})", raw))
+    ):
+        raise TicketRefError("Invalid ticket URL segment.")
+    return value
 
-    Only OUR hosts count — this deployment's, any *.stompy.ai, or a local dev
-    host — so a link to somewhere else stays an unrecognised reference rather
-    than being read as a ticket id. Every Stompy host is accepted, not just
-    the one serving this request: the path is the address and the host only
-    records which deployment rendered the link, so a staging link resolves in
-    production and vice versa.
-    """
-    parts = urlsplit(value)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+
+def _parse_ticket_url(value: str) -> Optional[Tuple[str, str, Optional[str]]]:
+    """Parse addresses only. The URL never selects a server or credentials."""
+    if "://" not in value or not value.isprintable():
         return None
-    host = parts.netloc.split("@")[-1].rsplit(":", 1)[0].strip("[]").lower()
-    import os
-
-    configured = urlsplit(
-        os.getenv("STOMPY_WEB_BASE_URL") or "https://www.stompy.ai"
-    ).netloc.rsplit(":", 1)[0].lower()
-    if not (
-        host == "stompy.ai"
-        or host.endswith(".stompy.ai")
-        or host in ("localhost", "127.0.0.1", "::1")
-        or host == configured
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        configured = urlsplit(os.getenv("STOMPY_WEB_BASE_URL") or "https://www.stompy.ai")
+        if parts.port == 0 or parts.username is not None:
+            return None
+    except ValueError as exc:
+        raise TicketRefError("Invalid ticket URL.") from exc
+    if (
+        parts.scheme not in ("http", "https")
+        or not host
+        or not (
+            host == "stompy.ai"
+            or host.endswith(".stompy.ai")
+            or host in ("localhost", "127.0.0.1", "::1")
+            or host == configured.hostname
+        )
     ):
         return None
-    if not parts.path.startswith(_DASHBOARD_PREFIX):
-        return None
-    segments = [s for s in parts.path[len(_DASHBOARD_PREFIX):].split("/") if s]
-    if len(segments) != 3 or segments[1] != "tickets":
-        kind = segments[1] if len(segments) > 1 else "project"
-        raise TicketRefError(
-            f"{value!r} is a {kind} link, not a ticket link. A ticket address "
-            "looks like .../dashboard/projects/<project>/tickets/<id>."
-        )
-    return unquote(segments[0]), unquote(segments[2])
+    path = parts.path.removesuffix("/")
+    if path.startswith(_DASHBOARD_PREFIX):
+        segments = path[len(_DASHBOARD_PREFIX) :].split("/")
+        if len(segments) != 3 or segments[1] != "tickets":
+            raise TicketRefError("Expected a ticket link, not a context or project link.")
+        owners = parse_qs(parts.query, keep_blank_values=True).get("home", [])
+        if len(owners) > 1:
+            raise TicketRefError("Ambiguous ticket owner.")
+        owner = _segment(owners[0], decoded=True) if owners else None
+        return _segment(segments[0]), _segment(segments[2]), owner
+    segments = path.split("/")
+    if len(segments) == 5 and path.startswith("/@") and segments[3] == "t":
+        return _segment(segments[2]), _segment(segments[4]), _segment(segments[1][1:])
+    return None

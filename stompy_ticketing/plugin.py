@@ -39,6 +39,7 @@ def register_plugin(
     destructive_annotations: Optional[Any] = None,
     personal_actor_func: Optional[Callable] = None,
     resolve_scoped_prefix_func: Optional[Callable] = None,
+    resolve_url_project_func: Optional[Callable] = None,
 ) -> Dict[str, Any]:
     """One-call plugin registration.
 
@@ -87,6 +88,7 @@ def register_plugin(
         actor_func=actor_func,
         personal_actor_func=personal_actor_func,
         resolve_scoped_prefix_func=resolve_scoped_prefix_func,
+        resolve_url_project_func=resolve_url_project_func,
         display_actors_func=display_actors_func,
         cache_invalidator_func=cache_invalidator_func,
         stamp_urls_func=stamp_urls_func,
