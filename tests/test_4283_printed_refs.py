@@ -51,3 +51,25 @@ def test_prefix_cannot_override_the_link():
     link = "https://stompy.ai/@alice/demo/t/OTHER-2"
     with pytest.raises(TicketRefError, match="Unknown ticket prefix"):
         coerce_ticket_ref(link, None, lambda prefix: "bob/demo")
+
+
+def test_ticket_link_resolves_target_in_source_url_project():
+    from stompy_ticketing.mcp_tools import register_ticketing_tools
+    from tests.test_prefixed_refs_tools import _make_mock_mcp, _run
+    from tests.tool_response import parse_tool_response
+
+    mcp = _make_mock_mcp()
+    scoped = Mock(return_value=None)
+    db = Mock()
+    register_ticketing_tools(
+        mcp, db, lambda p: None, lambda p: p, resolve_scoped_prefix_func=scoped
+    )
+    result = parse_tool_response(
+        _run(mcp._registered_tools["ticket_link"](
+            action="add", ticket_id="https://www.stompy.ai/@alice/demo/t/1",
+            target_id="OTHER-2", link_type="related",
+        ))
+    )
+    scoped.assert_called_once_with("OTHER", "alice/demo")
+    assert "Unknown ticket prefix" in result["message"]
+    db.assert_not_called()
