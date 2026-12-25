@@ -1,5 +1,7 @@
 """One vocabulary for text on ticket actions. Never echo a submitted value."""
 
+from stompy_ticketing.tool_actions import TICKET_READ_ACTIONS
+
 CLOSE_FIELDS = ("resolution", "reason", "note")
 PARK_FIELDS = ("status", "reason", "revisit_by")
 TEXT_FIELDS = {
@@ -34,8 +36,8 @@ def present(value):
 
 
 def check_text(action, values):
-    if action not in TEXT_FIELDS:
-        return  # The dispatcher owns UNKNOWN_ACTION.
+    if action in TICKET_READ_ACTIONS or action not in TEXT_FIELDS:
+        return  # Only writes can discard content. The dispatcher owns unknown actions.
     allowed = TEXT_FIELDS[action]
     unused = sorted(k for k in CONTENT_FIELDS.difference(allowed) if present(values.get(k)))
     if unused:

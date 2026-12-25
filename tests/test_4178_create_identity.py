@@ -30,7 +30,7 @@ def answer(actor, stored, action="create"):
     for method in (service.create_ticket, service.update_ticket, service.get_ticket):
         method.return_value = _ticket(created_by=stored, description="short")
     with patch("stompy_ticketing.duplicates.find_possible_duplicates", return_value=[]):
-        response = asyncio.run(tool(action=action, title=None if action == "get" else "t", ticket_id=7, project="proj"))
+        response = asyncio.run(tool(action=action, title="t", ticket_id=7, project="proj"))
     return decode(response)
 
 

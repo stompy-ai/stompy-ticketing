@@ -76,7 +76,9 @@ def test_every_ticket_text_parameter_has_a_consumer():
         for key in ALL_TEXT:
             check_text(action, {key: None})
             check_text(action, {key: ""})
-            if key not in accepted and key not in {"agent_label", "fields", "grep"}:
+            if action in {"get", "list", "list_tags", "history"}:
+                check_text(action, {key: "extra read argument"})
+            elif key not in accepted and key not in {"agent_label", "fields", "grep"}:
                 with pytest.raises(ValueError, match=key) as refusal:
                     check_text(action, {key: "private marker"})
                 assert "private marker" not in str(refusal.value)
