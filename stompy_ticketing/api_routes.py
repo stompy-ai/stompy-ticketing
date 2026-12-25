@@ -271,7 +271,8 @@ async def batch_move(name: str, body: BatchMoveRequest):
 
 @router.post("/batch/close", response_model=BatchOperationResult)
 async def batch_close(name: str, body: BatchCloseRequest, resolution: Optional[str] = None,
-                      reason: Optional[str] = None, note: Optional[str] = None):
+                      reason: Optional[str] = None, note: Optional[str] = None,
+                      status: Optional[str] = None):
     """Close multiple tickets in one call.
 
     Two-phase: default is preview (confirm=false), set confirm=true to execute.
@@ -281,7 +282,7 @@ async def batch_close(name: str, body: BatchCloseRequest, resolution: Optional[s
     from stompy_ticketing.ticket_text import closing_text
 
     try:
-        text = closing_text(body.model_dump(), dict(resolution=resolution, reason=reason, note=note))
+        text = closing_text(body.model_dump(), dict(status=status, resolution=resolution, reason=reason, note=note))
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
     _require_db()

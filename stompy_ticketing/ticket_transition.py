@@ -112,6 +112,7 @@ def apply_close(service, conn, schema, ticket_id, status, actor, note, *, termin
             raise RuntimeError("Closing note was not saved")
         conn.commit()
         result.note_kept = True
+        result.closed_as = result.status
         return result
     except Exception:
         conn.rollback()

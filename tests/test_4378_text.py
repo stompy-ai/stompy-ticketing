@@ -83,12 +83,13 @@ def test_every_ticket_text_parameter_has_a_consumer():
                     check_text(action, {key: "private marker"})
                 assert "private marker" not in str(refusal.value)
                 message = str(refusal.value)
-                if key in {"assignee", "priority", "tags", "type"}:
+                if key in {"assignee", "priority", "tags", "type", "title"}:
                     assert "update" in message and "Use append" not in message
                     if action in {"claim", "release"} and key == "assignee":
                         assert "calling account" in message
                 else:
-                    assert "append" in message
+                    target = {"status": "move", "revisit_by": "move", "resolution": "close"}.get(key, "append")
+                    assert f'action="{target}"' in message
 
 
 def test_mixed_date_only_preview_and_write(world):

@@ -26,7 +26,7 @@ from pydantic import Field, WithJsonSchema
 from stompy_ticketing.arg_types import IdsArg, TagsArg  # STOMPY-3814
 from stompy_ticketing import duplicates
 from stompy_ticketing.move_answer import move_answer
-from stompy_ticketing.ticket_text import check_text, closing_text
+from stompy_ticketing.ticket_text import check_text, closing_text, move_reason
 from stompy_ticketing.db_error_answer import caught_error_answer, is_statement_cancel
 from stompy_ticketing.errors import mcp_error, not_found_error, recoverable_error
 from stompy_ticketing.leases import LeaseRefused
@@ -63,6 +63,7 @@ from stompy_ticketing.models import (
 from stompy_ticketing.actors import redact_actors
 from stompy_ticketing.service import (
     InvalidTransitionError,
+    ClosingNoteTooLong,
     ParkArgumentError,
     LinkAlreadyExistsError,
     LinkRefusedError,
@@ -246,9 +247,9 @@ def register_ticketing_tools(
         action: Literal['create', 'get', 'update', 'append', 'move', 'list', 'list_tags', 'close', 'archive', 'batch_archive', 'unarchive', 'batch_move', 'batch_close', 'claim', 'release', 'claim_next', 'delete', 'history'],
         title: Optional[str] = None,
         description: Optional[str] = None,
-        type: Annotated[Optional[Literal['task', 'bug', 'feature', 'decision']], Field(description='create: defaults to task when omitted.')] = None,
+        type: Annotated[Optional[Literal['task', 'bug', 'feature', 'decision']], Field(description='create (default task), update or list filter.')] = None,
         priority: Annotated[Optional[Literal['urgent', 'high', 'medium', 'low', 'none']], Field(description='create: defaults to medium when omitted.')] = None,
-        status: Annotated[Optional[str], Field(description='Target status for move/batch_move; status filter for list.')] = None,
+        status: Annotated[Optional[str], Field(description='Target for move or close (including batches), filter for list.')] = None,
         assignee: Optional[str] = None,
         tags: Annotated[Optional[TagsArg], Field(description='A list of tags or a comma-separated string.')] = None,
         ticket_id: Annotated[Optional[Union[int, str]], Field(description='Numeric ID, prefixed ID (PREFIX-123), or full ticket URL.')] = None,
@@ -261,8 +262,8 @@ def register_ticketing_tools(
         project: Optional[str] = None,
         grep: Annotated[Optional[str], Field(description="Filter list titles by fnmatch glob (e.g. 'auth*'); max 200 characters.")] = None,
         expected_updated_at: Annotated[Optional[float], Field(description='update/delete: stale updated_at returns CONFLICT.')] = None,
-        reason: Annotated[Optional[str], Field(description="Required to park. Alias for resolution on close.")] = None,
-        note: Annotated[Optional[str], Field(description="close/batch_close: alias for resolution.")] = None,
+        reason: Annotated[Optional[str], Field(description="Required to park. Closing note on close or final move, including batches.")] = None,
+        note: Annotated[Optional[str], Field(description="Closing note on close or final move, including batches.")] = None,
         revisit_by: Annotated[Optional[str], Field(description='parked: review date YYYY-MM-DD.')] = None,
         fields: Annotated[Optional[Literal['card', 'full']], Field(description='list defaults to card previews; full includes bodies. get defaults to full; card excludes the body and adds description_chars.')] = None,
         agent_label: Annotated[str, Field(description='Caller-supplied lease label, not account identity; max 80 characters.')] = "",
@@ -292,7 +293,7 @@ def register_ticketing_tools(
           move        → ticket_id + status (any valid status for its type) (status='parked' also needs reason; optional revisit_by)
           list        → optional filters (type/status/priority/assignee/tags/grep); fields='full' for bodies
           list_tags   → show all unique tags with usage counts (useful before filtering by tags)
-          close       → ticket_id (optional resolution: a terminal status, or a free-text closing note kept on the ticket)
+          close       → ticket_id (optional status or resolution for final status, reason for closing note)
           archive     → ticket_id archives THAT parked/closed ticket without admission; no id runs legacy stale sweep
           batch_archive → ticket_ids; preview by default, confirm=True to archive eligible parked/closed tickets
           unarchive   → ticket_id; restore without changing status, counted restores require allowance
@@ -311,6 +312,8 @@ def register_ticketing_tools(
                 check_text(action, locals())
                 if action in ("close", "batch_close"):
                     resolution = closing_text(locals())
+                elif action in ("move", "batch_move"):
+                    reason = move_reason(status, reason, note, revisit_by)
             except ValueError as exc:
                 return mcp_error("INVALID_ARGUMENT", str(exc))
             reason = reason or None
@@ -460,10 +463,11 @@ def register_ticketing_tools(
                         return mcp_error('TICKET_ID_REQUIRED', 'ticket_id is required for update')
                     # STOMPY-2145. FastMCP may discard undeclared parameters.
                     # Reject an empty update even after checking the declared fields.
-                    if not any(v is not None for v in (title, description, priority, assignee, tags)):
-                        return mcp_error('NOTHING_TO_UPDATE', 'update changes nothing: none of title, description, priority, assignee or tags was supplied. Any other parameter is silently discarded before it reaches the server, so a value you passed may have been dropped.', {'hint': 'to add commentary or a report to a ticket use action="append" with description=... (atomic, never clobbers concurrent edits); to change status use action="move"'})
+                    if not any(v is not None for v in (title, description, type, priority, assignee, tags)):
+                        return mcp_error('NOTHING_TO_UPDATE', 'update changes nothing: none of title, description, type, priority, assignee or tags was supplied. Any other parameter is silently discarded before it reaches the server, so a value you passed may have been dropped.', {'hint': 'to add commentary or a report to a ticket use action="append" with description=... (atomic, never clobbers concurrent edits); to change status use action="move"'})
                     tag_list = [t.strip() for t in tags.split(",")] if tags else None
                     data = TicketUpdate(
+                        type=TicketType(type) if type else None,
                         title=title,
                         description=description,
                         priority=Priority(priority) if priority else None,
@@ -510,7 +514,10 @@ def register_ticketing_tools(
                     if not result:
                         return not_found_error("Ticket", ticket_id)
 
-                    return _safe_json(move_answer(result, schema, status, notify_resolution_func))
+                    answer = move_answer(result, schema, status, notify_resolution_func)
+                    if result.note_kept is True:
+                        answer.update(note_kept=True, closed_as=result.status)
+                    return _safe_json(answer)
 
                 elif action == "list":
                     result = legacy_list(
@@ -584,6 +591,8 @@ def register_ticketing_tools(
         except (LeaseRefused, ArchiveRefused) as e:
             payload = e.payload()
             return mcp_error(payload.pop("error"), payload.pop("message"), payload)
+        except ClosingNoteTooLong as e:
+            return mcp_error("INVALID_ARGUMENT", str(e))
         except ParkArgumentError as e:
             return recoverable_error(
                 "PARK_ARGUMENT",
@@ -591,6 +600,8 @@ def register_ticketing_tools(
                 [
                     "Pass reason='why this is deliberately not now'",
                     "revisit_by, if given, is an ISO date: YYYY-MM-DD",
+                ] if status == "parked" else [
+                    'Remove reason and revisit_by. For commentary use action="append" with description.'
                 ],
             )
         except InvalidTransitionError as e:

@@ -54,7 +54,7 @@ class TicketWrite(BaseModel):
     @classmethod
     def ignore_unused_controls_and_empty_text(cls, value):
         from stompy_ticketing.ticket_text import (
-            CONTENT_FIELDS, METADATA_FIELDS, OPTIONAL_CONTROLS, field_hint,
+            CONTENT_FIELDS, OPTIONAL_CONTROLS, field_hint,
         )
 
         if not isinstance(value, dict):
@@ -63,7 +63,7 @@ class TicketWrite(BaseModel):
         ignored = unused & OPTIONAL_CONTROLS
         ignored.update(k for k in unused & CONTENT_FIELDS if value[k] in (None, ""))
         extra = unused - ignored
-        if extra & METADATA_FIELDS and extra <= CONTENT_FIELDS:
+        if extra and extra <= CONTENT_FIELDS | {"comment"}:
             message = f"Unexpected fields: {', '.join(sorted(extra))}. {field_hint(None, extra)}"
             raise PydanticCustomError("extra_forbidden", message)
         return {k: v for k, v in value.items() if k not in ignored}
@@ -102,6 +102,14 @@ class TicketTransition(TicketWrite):
     # STOMPY-1746: required when status == "parked"; revisit_by is an ISO date.
     reason: Optional[str] = None
     revisit_by: Optional[str] = None
+    note: Optional[str] = None
+
+    @model_validator(mode="after")
+    def normalize_note(self):
+        from stompy_ticketing.ticket_text import move_reason
+
+        self.reason = move_reason(self.status, self.reason, self.note, self.revisit_by)
+        return self
 
 
 def ticket_link_type_message(kind: object) -> str:
@@ -132,16 +140,13 @@ class ContextLinkCreate(BaseModel):
     link_type: ContextLinkType = ContextLinkType.related
 
 
-class BatchMoveRequest(TicketWrite):
+class BatchMoveRequest(TicketTransition):
     ticket_ids: List[int] = Field(..., min_length=1, max_length=50)
-    status: str
     confirm: bool = False
-    # STOMPY-1746: one reason for the whole batch; required for "parked".
-    reason: Optional[str] = None
-    revisit_by: Optional[str] = None
 
 
 class BatchCloseRequest(TicketWrite):
+    status: Optional[str] = None
     ticket_ids: List[int] = Field(..., min_length=1, max_length=50)
     confirm: bool = False
     # The closing note, kept on each ticket (STOMPY-2095); a terminal status name
@@ -240,6 +245,7 @@ def _unset(v: Any) -> bool:
 
 class TicketResponse(BaseModel):
     # Transient close receipt, never inferred from the request or a later GET.
+    closed_as: Optional[str] = Field(None, exclude_if=_unset)
     note_kept: Optional[bool] = Field(None, exclude_if=_unset)
     unchanged: Optional[bool] = Field(None, exclude_if=_unset)
     message: Optional[str] = Field(None, exclude_if=_unset)
@@ -355,6 +361,7 @@ class BatchItemResult(BaseModel):
     unchanged: Optional[bool] = Field(None, exclude_if=_unset)
     message: Optional[str] = Field(None, exclude_if=_unset)
     would_append_note: Optional[bool] = Field(None, exclude_if=_unset)
+    closed_as: Optional[str] = Field(None, exclude_if=_unset)
     note_kept: Optional[bool] = None  # batch_close: free-text resolution kept (STOMPY-2095)
 
 
