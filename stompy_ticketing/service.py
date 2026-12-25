@@ -55,8 +55,8 @@ def _resolution_refusal(ticket_type: str, terminals) -> str:
     once put customer prose into the host's error_events rows."""
     terminals = list(terminals)
     return (
-        f"resolution is a status that cannot close a {ticket_type}. Use one of {terminals}, "
-        f"or write a sentence: the ticket then closes as {terminals[0]} and keeps the "
+        f"status or resolution cannot close a {ticket_type}. Set status to one of {terminals} and use reason for text, "
+        f"or omit status and write a sentence in reason: the ticket then closes as {terminals[0]} and keeps the "
         "sentence as its closing note."
     )
 
@@ -113,6 +113,10 @@ class LinkRefusedError(ValueError):
 # sweep never archives it — but board views hide it with the terminals so
 # the queue stays a queue. Entering it requires a reason (transition_ticket).
 PARKED = "parked"
+
+
+class ClosingNoteTooLong(InvalidTransitionError, ValueError):
+    """Preserve the service ValueError contract and map the refusal to REST 422."""
 
 
 class ParkArgumentError(InvalidTransitionError):
@@ -237,7 +241,7 @@ def _validate_park_args(
         if reason is not None or revisit_by is not None:
             raise ParkArgumentError(
                 "reason/revisit_by only apply to status='parked'; "
-                f"drop them for a move to '{target_status}'"
+                'remove both for this move. For commentary use action="append" with description.'
             )
         return
     if not (revising and reason is None) and (not isinstance(reason, str) or not reason.strip()):
@@ -784,6 +788,18 @@ class TicketService(ArchiveMixin, BoardMixin):
             ticket_type = current["type"]
             current_status = current["status"]
 
+            if reason and target_status in get_all_terminal_statuses() and not revisit_by:
+                from stompy_ticketing.ticket_text import CloseIntent
+
+                self._split_resolution(CloseIntent(target_status, reason), ticket_type,
+                                       get_terminal_statuses(ticket_type))
+                same_status = current_status == target_status
+                result = self._finish_close(conn, cur, schema, ticket_id, changed_by,
+                                            target_status, reason, same_status)
+                if same_status and result.unchanged is not True:
+                    result.unchanged = False  # Note only. Do not send a second resolution email.
+                return result
+
             same = same_status_response(
                 self, cur, schema, current, target_status, reason, revisit_by, changed_by
             )
@@ -834,24 +850,25 @@ class TicketService(ArchiveMixin, BoardMixin):
     def _split_resolution(self, resolution, ticket_type, terminals):
         """(target terminal or None, closing note or None) for a close (STOMPY-2095 a).
 
-        A terminal of this type targets it. Any other STATUS word is a status
-        mistake and is refused without echo ('wont_fix' on a task must not close
-        it as 'done'). Anything else is the caller's closing note: the ticket
-        closes with its type's default terminal and the note is kept.
+        Explicit status words take precedence over any prefix in the note.
+        A prose prefix is interpreted only once the ticket type is known.
         """
-        if not resolution or not resolution.strip():
-            return None, None
-        if resolution in terminals:
-            return resolution, None
-        if resolution.strip().lower() in _all_status_words():
-            raise InvalidTransitionError(
-                _resolution_refusal(ticket_type, terminals), allowed_next=terminals
+        from stompy_ticketing.ticket_text import CloseIntent, note_target, parse_close
+
+        intent = (resolution if isinstance(resolution, CloseIntent)
+                  else parse_close(dict(resolution=resolution)))
+        target = intent.status or note_target(intent.note, ticket_type)
+        if target and target not in terminals:
+            message = _resolution_refusal(ticket_type, terminals)
+            if target == "deferred":
+                message += (' To defer instead, use action="move" with status="parked", '
+                            'reason and revisit_by (YYYY-MM-DD).')
+            raise InvalidTransitionError(message, allowed_next=terminals)
+        if intent.note and len(_closing_note_text(intent.note, "x" * 16)) > self.MAX_APPEND_CHARS:
+            raise ClosingNoteTooLong(
+                f"closing note exceeds {self.MAX_APPEND_CHARS} chars; shorten it and retry"
             )
-        if len(_closing_note_text(resolution, "x" * 16)) > self.MAX_APPEND_CHARS:
-            raise ValueError(
-                f"closing note exceeds {self.MAX_APPEND_CHARS} chars; nothing was closed"
-            )
-        return None, resolution
+        return target, intent.note
 
     def _close_plan(self, current, resolution):
         """One decision for single, preview and confirmed batch close."""
@@ -903,14 +920,18 @@ class TicketService(ArchiveMixin, BoardMixin):
         if not current:
             return None
 
+        final, note, terminal = self._close_plan(current, resolution)
+        return self._finish_close(conn, cur, schema, ticket_id, changed_by, final, note, terminal)
+
+    def _finish_close(self, conn, cur, schema, ticket_id, changed_by, final, note, terminal):
         from stompy_ticketing.ticket_transition import apply_close, note_present
 
-        final, note, terminal = self._close_plan(current, resolution)
         if terminal and (not note or note_present(cur, schema, ticket_id, final, note)):
             result = self.get_ticket(conn, schema, ticket_id, include_history=False, include_links=False)
             result.unchanged = True
             if note:
                 result.note_kept = True
+                result.closed_as = final
                 result.message = "Closing note already present."
             return result
         return apply_close(self, conn, schema, ticket_id, final, changed_by,
@@ -1158,7 +1179,8 @@ class TicketService(ArchiveMixin, BoardMixin):
                 dry_run=not confirm,
             )
         date_only = target_status == PARKED and reason is None and revisit_by is not None
-        if target_status == PARKED or reason is not None or revisit_by is not None:
+        closing = bool(reason and target_status in get_all_terminal_statuses() and not revisit_by)
+        if not closing and (target_status == PARKED or reason is not None or revisit_by is not None):
             # Fail the whole batch up front rather than N identical per-row
             # refusals after N SELECTs.
             try:
@@ -1201,6 +1223,17 @@ class TicketService(ArchiveMixin, BoardMixin):
             ticket_type = row["type"]
 
             try:
+                would_append = None
+                if closing:
+                    from stompy_ticketing.ticket_text import CloseIntent
+                    from stompy_ticketing.ticket_transition import note_present
+
+                    self._split_resolution(CloseIntent(target_status, reason), ticket_type,
+                                           get_terminal_statuses(ticket_type))
+                    if not confirm:
+                        would_append = old_status != target_status or not note_present(
+                            cur, schema, tid, target_status, reason
+                        )
                 validate_transition(ticket_type, old_status, target_status)
                 if date_only and old_status != PARKED:
                     _validate_park_args(target_status, reason, revisit_by)
@@ -1220,6 +1253,8 @@ class TicketService(ArchiveMixin, BoardMixin):
                     results.append(BatchItemResult(
                         ticket_id=tid, success=True,
                         old_status=old_status, new_status=target_status,
+                        closed_as=moved.closed_as if closing else None,
+                        note_kept=moved.note_kept if closing else None,
                         unchanged=moved.unchanged if isinstance(moved, TicketResponse) else None,
                     ))
                     succeeded += 1
@@ -1233,7 +1268,7 @@ class TicketService(ArchiveMixin, BoardMixin):
                 # Dry-run: report what would happen
                 results.append(BatchItemResult(
                     ticket_id=tid, success=True,
-                    old_status=old_status, new_status=target_status,
+                    old_status=old_status, new_status=target_status, would_append_note=would_append,
                 ))
                 succeeded += 1
 
@@ -1329,6 +1364,7 @@ class TicketService(ArchiveMixin, BoardMixin):
                         if result is None:
                             raise RuntimeError("Closing note was not saved")
                         item.note_kept = result.note_kept
+                        item.closed_as = result.closed_as
                         if result.unchanged is True:
                             item.unchanged = True
                             item.message = result.message
@@ -1347,6 +1383,7 @@ class TicketService(ArchiveMixin, BoardMixin):
                 )
                 if not item.would_append_note:
                     item.note_kept = item.unchanged = True
+                    item.closed_as = final_status
                     item.message = "Closing note already present."
             results.append(item)
             succeeded += 1

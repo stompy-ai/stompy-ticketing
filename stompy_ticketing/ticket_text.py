@@ -1,12 +1,15 @@
 """One vocabulary for text on ticket actions. Never echo a submitted value."""
 
+import re
+from dataclasses import dataclass
+
 from stompy_ticketing.tool_actions import TICKET_READ_ACTIONS
 
-CLOSE_FIELDS = ("resolution", "reason", "note")
-PARK_FIELDS = ("status", "reason", "revisit_by")
+CLOSE_FIELDS = ("status", "resolution", "reason", "note")
+PARK_FIELDS = ("status", "reason", "note", "revisit_by")
 TEXT_FIELDS = {
     "create": ("title", "description", "type", "priority", "assignee", "tags"),
-    "update": ("title", "description", "priority", "assignee", "tags"),
+    "update": ("title", "description", "type", "priority", "assignee", "tags"),
     "append": ("description",),
     "claim": ("agent_label",),
     "claim_next": ("agent_label", "assignee"),
@@ -35,7 +38,7 @@ def present(value):
     return bool(value.strip()) if isinstance(value, str) else bool(value)
 
 
-METADATA_FIELDS = frozenset({"assignee", "priority", "tags", "type"})
+METADATA_FIELDS = frozenset({"assignee", "priority", "tags", "type", "title"})
 
 
 def field_hint(action, unused):
@@ -44,13 +47,19 @@ def field_hint(action, unused):
     if "assignee" in metadata and action in {"claim", "release"}:
         hints.append("A claim always assigns the lease to the calling account.")
     if metadata:
-        operation = "REST update (PATCH)" if "type" in metadata else "update"
-        hints.append(f"Use {operation} with {', '.join(sorted(metadata))} to edit the ticket.")
+        hints.append(f'Use action="update" with {", ".join(sorted(metadata))} to edit the ticket.')
     if "status" in unused:
-        hints.append('Use action="move" for status changes.')
-    if set(unused) - metadata:
+        hints.append('Use action="move" with status on an existing ticket.')
+    if "revisit_by" in unused:
+        hints.append('Use action="move" with status="parked", reason and revisit_by (YYYY-MM-DD).')
+    if "resolution" in unused:
         hints.append(
-            "Use append with description for commentary or close with resolution for a note."
+            'Use action="close" with status for the final status and reason for text. For commentary alone use action="append" with description.'
+        )
+    if set(unused) - metadata - {"status", "resolution", "revisit_by"}:
+        hints.append(
+            'For commentary use action="append" with description. '
+            'For a closing note use action="close" with reason.'
         )
     return " ".join(hints)
 
@@ -65,12 +74,90 @@ def check_text(action, values):
         raise ValueError(f"{action} does not accept {', '.join(unused)}. {hint}")
 
 
+@dataclass(frozen=True)
+class CloseIntent:
+    status: str | None
+    note: str | None
+
+
+# Require whitespace on at least one side of a dash. "Shipped-to-customer"
+# starts with a compound word, not a workflow instruction.
+_PREFIX = re.compile(
+    r"^(done|resolved|shipped|decided|cancelled|canceled|rejected|wont_fix|wont fix|won['’]t fix|wontfix|deferred)"
+    r"(?:[ \t]*[:\r\n]|[ \t]+[-–—]|[-–—]\s)",
+    re.IGNORECASE,
+)
+_NEGATIVE = {"task": "cancelled", "bug": "wont_fix", "feature": "rejected"}
+
+
+def note_target(note, ticket_type):
+    """Infer a final status only from unqualified prose, per ticket."""
+    from stompy_ticketing.service import POSITIVE_TERMINALS
+
+    match = _PREFIX.match(note.lstrip()) if note else None
+    if not match:
+        return None
+    word = match[1].lower()
+    if word in POSITIVE_TERMINALS.values():
+        return POSITIVE_TERMINALS[ticket_type]
+    if word == "deferred":
+        return word
+    # Keep a negative word invalid for decisions. Only deferred can defer one.
+    return _NEGATIVE.get(ticket_type, word)
+
+
+def parse_close(*sources):
+    """Separate status from prose. Leave type checks to each locked ticket."""
+    from stompy_ticketing.service import _all_status_words
+
+    targets, notes = {}, {}
+    for source in sources:
+        for field in CLOSE_FIELDS:
+            value = source.get(field)
+            if not present(value):
+                continue
+            word = value.strip().lower()
+            if field == "status" or word in _all_status_words():
+                targets[word] = field
+                continue
+            notes[value] = field
+    if len(targets) > 1:
+        names = ", ".join(targets.values())
+        raise ValueError(
+            f"Different closing statuses in {names}. Use one final status in status "
+            "and put only the explanation in reason."
+        )
+    if len(notes) > 1:
+        names = ", ".join(notes.values())
+        raise ValueError(
+            f"Different closing texts in {names}. Combine them in reason and "
+            "use status for the final status."
+        )
+    return CloseIntent(next(iter(targets), None), next(iter(notes), None))
+
+
 def closing_text(*sources):
-    """Combine legacy query, body and MCP spellings without choosing a winner."""
-    notes = [
-        (key, source[key]) for source in sources for key in CLOSE_FIELDS if present(source.get(key))
-    ]
-    if len({value for _, value in notes}) > 1:
-        names = ", ".join(key for key, _ in notes)
-        raise ValueError(f"Different closing texts in {names}. Pass one resolution.")
-    return notes[0][1] if notes else None
+    """Keep the original single-value service API for unambiguous calls."""
+    intent = parse_close(*sources)
+    if any(present(source.get("status")) for source in sources) or (intent.status and intent.note):
+        return intent
+    return intent.status or intent.note
+
+
+def move_reason(status, reason, note, revisit_by):
+    from stompy_ticketing.service import get_all_terminal_statuses
+
+    if status in get_all_terminal_statuses():
+        if present(revisit_by):
+            raise ValueError(
+                "Remove revisit_by for a final move. Only parked tickets have a review date."
+            )
+        if present(reason) or present(note):
+            return parse_close(dict(status=status, reason=reason, note=note)).note or reason or note
+    elif present(note):
+        if status == "parked":
+            raise ValueError("Use reason instead of note when moving to parked.")
+        raise ValueError(
+            'Remove note from this move. For commentary use action="append" with description.'
+        )
+    return reason or None
