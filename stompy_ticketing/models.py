@@ -3,7 +3,7 @@
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 
@@ -47,7 +47,29 @@ class ContextLinkType(str, Enum):
 # --------------------------------------------------------------------------- #
 
 
-class TicketCreate(BaseModel):
+class TicketWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_unused_controls_and_empty_text(cls, value):
+        from stompy_ticketing.ticket_text import (
+            CONTENT_FIELDS, METADATA_FIELDS, OPTIONAL_CONTROLS, field_hint,
+        )
+
+        if not isinstance(value, dict):
+            return value
+        unused = value.keys() - cls.model_fields.keys()
+        ignored = unused & OPTIONAL_CONTROLS
+        ignored.update(k for k in unused & CONTENT_FIELDS if value[k] in (None, ""))
+        extra = unused - ignored
+        if extra & METADATA_FIELDS and extra <= CONTENT_FIELDS:
+            message = f"Unexpected fields: {', '.join(sorted(extra))}. {field_hint(None, extra)}"
+            raise PydanticCustomError("extra_forbidden", message)
+        return {k: v for k, v in value.items() if k not in ignored}
+
+
+class TicketCreate(TicketWrite):
     title: str = Field(..., min_length=1, max_length=500)
     description: Optional[str] = None
     type: TicketType = TicketType.task
@@ -58,7 +80,7 @@ class TicketCreate(BaseModel):
     session_id: Optional[str] = None
 
 
-class TicketUpdate(BaseModel):
+class TicketUpdate(TicketWrite):
     title: Optional[str] = Field(None, min_length=1, max_length=500)
     description: Optional[str] = None
     type: Optional[TicketType] = None
@@ -75,7 +97,7 @@ class TicketUpdate(BaseModel):
     confirm: bool = False
 
 
-class TicketTransition(BaseModel):
+class TicketTransition(TicketWrite):
     status: str
     # STOMPY-1746: required when status == "parked"; revisit_by is an ISO date.
     reason: Optional[str] = None
@@ -110,24 +132,23 @@ class ContextLinkCreate(BaseModel):
     link_type: ContextLinkType = ContextLinkType.related
 
 
-class BatchMoveRequest(BaseModel):
+class BatchMoveRequest(TicketWrite):
     ticket_ids: List[int] = Field(..., min_length=1, max_length=50)
     status: str
     confirm: bool = False
-    # Accepted for old clients, then DROPPED: history has no note column, and
-    # this text was once stored as the actor (STOMPY-2380). Never an identity.
-    note: Optional[str] = None
     # STOMPY-1746: one reason for the whole batch; required for "parked".
     reason: Optional[str] = None
     revisit_by: Optional[str] = None
 
 
-class BatchCloseRequest(BaseModel):
+class BatchCloseRequest(TicketWrite):
     ticket_ids: List[int] = Field(..., min_length=1, max_length=50)
     confirm: bool = False
     # The closing note, kept on each ticket (STOMPY-2095); a terminal status name
     # targets that status. Once stored as the actor (STOMPY-2380): never an identity.
     note: Optional[str] = None
+    resolution: Optional[str] = None
+    reason: Optional[str] = None
 
 
 MAX_GREP_LENGTH = 200
@@ -218,6 +239,8 @@ def _unset(v: Any) -> bool:
 
 
 class TicketResponse(BaseModel):
+    # Transient close receipt, never inferred from the request or a later GET.
+    note_kept: Optional[bool] = Field(None, exclude_if=_unset)
     unchanged: Optional[bool] = Field(None, exclude_if=_unset)
     message: Optional[str] = Field(None, exclude_if=_unset)
     id: int
@@ -329,6 +352,9 @@ class BatchItemResult(BaseModel):
     error: Optional[str] = None
     old_status: Optional[str] = None
     new_status: Optional[str] = None
+    unchanged: Optional[bool] = Field(None, exclude_if=_unset)
+    message: Optional[str] = Field(None, exclude_if=_unset)
+    would_append_note: Optional[bool] = Field(None, exclude_if=_unset)
     note_kept: Optional[bool] = None  # batch_close: free-text resolution kept (STOMPY-2095)
 
 

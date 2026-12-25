@@ -67,6 +67,10 @@ def test_batch_move_note_naming_another_user_is_not_the_actor(door, forged):
     r = client.post("/projects/p/tickets/batch/move",
                     json={"ticket_ids": [1], "status": "in_progress", "confirm": True,
                           "note": forged})
+    assert r.status_code == 422 and "note" in r.text
+    service.batch_transition.assert_not_called()
+    r = client.post("/projects/p/tickets/batch/move",
+                    json={"ticket_ids": [1], "status": "in_progress", "confirm": True})
     assert r.status_code == 200, r.text
     assert service.batch_transition.call_args.kwargs["changed_by"] == CALLER
 
@@ -87,7 +91,7 @@ def test_without_an_actor_hook_a_note_still_never_becomes_the_actor(door):
     client, service, configure = door
     configure(None)
     client.post("/projects/p/tickets/batch/move",
-                json={"ticket_ids": [1], "status": "done", "confirm": True, "note": "51"})
+                json={"ticket_ids": [1], "status": "done", "confirm": True})
     client.post("/projects/p/tickets/batch/close",
                 json={"ticket_ids": [1], "confirm": True, "note": "51"})
     assert service.batch_transition.call_args.kwargs["changed_by"] is None
@@ -137,7 +141,7 @@ def test_register_plugin_hands_the_actor_hook_to_the_rest_door(door):
         actor_func=lambda: CALLER,
     )
     client.post("/projects/p/tickets/batch/move",
-                json={"ticket_ids": [1], "status": "done", "confirm": True, "note": "51"})
+                json={"ticket_ids": [1], "status": "done", "confirm": True})
     assert service.batch_transition.call_args.kwargs["changed_by"] == CALLER
 
 
@@ -150,7 +154,7 @@ def test_control_batch_move_still_forwards_its_other_fields(door):
     configure(lambda: CALLER)
     client.post("/projects/p/tickets/batch/move",
                 json={"ticket_ids": [1, 2], "status": "parked", "confirm": True,
-                      "reason": "later", "revisit_by": "2026-12-01", "note": "51"})
+                      "reason": "later", "revisit_by": "2026-12-01"})
     args, kwargs = service.batch_transition.call_args
     assert args[2:] == ([1, 2], "parked")
     assert (kwargs["confirm"], kwargs["reason"], kwargs["revisit_by"]) == (

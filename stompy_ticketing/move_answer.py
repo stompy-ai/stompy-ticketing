@@ -8,6 +8,10 @@ def move_answer(result, schema, status, notify_resolution):
         return {"action": "unchanged", "message": result.message,
                 "ticket": status_change(result)}
 
+    if getattr(result, "unchanged", None) is False:
+        # Parking details changed. The previous status is still parked.
+        return {"action": "updated", "ticket": {**status_change(result), "previous_status": status}}
+
     # Email notification for bug ticket resolutions in mcp_global
     if (
         notify_resolution

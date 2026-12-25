@@ -18,7 +18,7 @@ NOTE = "Keep stand B for teaching."
         pytest.param(dict(action="batch_move", ticket_ids="5,6", confirm=True), id="confirmed"),
     ],
 )
-@pytest.mark.parametrize("resolution", [NOTE, "decided", ""], ids=["note", "status", "empty"])
+@pytest.mark.parametrize("resolution", [NOTE, "decided"], ids=["note", "status"])
 async def test_move_refuses_resolution_without_writing_or_echoing(arguments, resolution):
     tools, service = _register()
     service.transition_ticket.return_value = TicketResponse(
