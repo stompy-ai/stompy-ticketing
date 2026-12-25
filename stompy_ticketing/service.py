@@ -850,23 +850,25 @@ class TicketService(ArchiveMixin, BoardMixin):
     def _split_resolution(self, resolution, ticket_type, terminals):
         """(target terminal or None, closing note or None) for a close (STOMPY-2095 a).
 
-        A terminal of this type targets it. Any other STATUS word is a status
-        mistake and is refused without echo ('wont_fix' on a task must not close
-        it as 'done'). Anything else is the caller's closing note: the ticket
-        closes with its type's default terminal and the note is kept.
+        Explicit status words take precedence over any prefix in the note.
+        A prose prefix is interpreted only once the ticket type is known.
         """
-        from stompy_ticketing.ticket_text import CloseIntent, parse_close
+        from stompy_ticketing.ticket_text import CloseIntent, note_target, parse_close
 
-        intent = resolution if isinstance(resolution, CloseIntent) else parse_close(dict(resolution=resolution))
-        if intent.status and intent.status not in terminals:
-            raise InvalidTransitionError(
-                _resolution_refusal(ticket_type, terminals), allowed_next=terminals
-            )
+        intent = (resolution if isinstance(resolution, CloseIntent)
+                  else parse_close(dict(resolution=resolution)))
+        target = intent.status or note_target(intent.note, ticket_type)
+        if target and target not in terminals:
+            message = _resolution_refusal(ticket_type, terminals)
+            if target == "deferred":
+                message += (' To defer instead, use action="move" with status="parked", '
+                            'reason and revisit_by (YYYY-MM-DD).')
+            raise InvalidTransitionError(message, allowed_next=terminals)
         if intent.note and len(_closing_note_text(intent.note, "x" * 16)) > self.MAX_APPEND_CHARS:
             raise ClosingNoteTooLong(
                 f"closing note exceeds {self.MAX_APPEND_CHARS} chars; shorten it and retry"
             )
-        return intent.status, intent.note
+        return target, intent.note
 
     def _close_plan(self, current, resolution):
         """One decision for single, preview and confirmed batch close."""

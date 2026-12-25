@@ -174,3 +174,56 @@ def test_long_final_move_note_refused_before_transition(world):
     )
     assert response.status_code == 422 and "shorten" in response.text
     assert stored(world) == before
+
+
+@pytest.mark.parametrize(
+    "kind,text,explicit,target",
+    [
+        ("bug", "Done: replaced the cable", {}, "resolved"),
+        ("feature", "Done - live since Monday", {}, "shipped"),
+        ("task", "Resolved: the supplier called back", {}, "done"),
+        ("decision", "Resolved: we go with oak", {}, "decided"),
+        ("bug", "Done: replaced the cable", {"status": "resolved"}, "resolved"),
+        ("task", "Shipped: order 14 left today", {"status": "done"}, "done"),
+        ("feature", "Done: discussed with Ines", {"resolution": "rejected"}, "rejected"),
+        ("bug", "Cancelled: duplicate of 12", {}, "wont_fix"),
+        ("bug", "Shipped-to-customer list was wrong", {}, "resolved"),
+        ("bug", "wont fix - too costly", {}, "wont_fix"),
+        ("task", "Won't fix: too costly", {}, "cancelled"),
+        ("decision", "Deferred: not now", {}, "deferred"),
+        ("feature", "Rejected— too costly", {}, "rejected"),
+        ("bug", "Resolved : not necessary", {"status": "wont_fix"}, "wont_fix"),
+        ("decision", "Canceled: duplicate", {"status": "decided"}, "decided"),
+        ("feature", "Done with the first half", {}, "shipped"),
+    ],
+)
+async def test_review_calls(world, kind, text, explicit, target):
+    initial = {"task": "backlog", "bug": "triage", "feature": "proposed", "decision": "open"}[kind]
+    world.query("UPDATE tickets SET type=%s,status=%s WHERE id=2", (kind, initial))
+    args = dict(reason=text, **explicit) if explicit else dict(resolution=text)
+    result = await world.call("mcp", "close", tid=2, **args)
+    assert result.get("closed_as") == target and result["note_kept"], result
+    row = stored(world)
+    assert row["status"] == target and row["description"].count(text) == 1
+
+
+@pytest.mark.parametrize("door", ["rest", "mcp"])
+async def test_mixed_prefix_preview_and_write(world, door):
+    world.query("UPDATE tickets SET type='task',status='backlog' WHERE id=1")
+    world.query("UPDATE tickets SET type='decision',status='open' WHERE id=3")
+    for confirm in [False, True]:
+        fields = dict(reason="Cancelled: duplicate", confirm=confirm)
+        if door == "rest":
+            result = world.client.post(
+                "/projects/demo/tickets/batch/close", json=dict(ticket_ids=[1, 2, 3], **fields)
+            ).json()
+        else:
+            result = await world.call("mcp", "batch_close", ticket_ids="1,2,3", **fields)
+        one, two, three = result["results"]
+        assert (one["new_status"], two["new_status"]) == ("cancelled", "wont_fix")
+        assert not three["success"] and "decided" in three["error"]
+        for tid, target in [(1, "cancelled"), (2, "wont_fix"), (3, "open")]:
+            row = stored(world, tid)
+            assert ("Cancelled: duplicate" in row["description"]) == (confirm and tid != 3)
+            if confirm:
+                assert row["status"] == target

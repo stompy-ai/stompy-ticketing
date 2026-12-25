@@ -80,9 +80,35 @@ class CloseIntent:
     note: str | None
 
 
+# Require whitespace on at least one side of a dash. "Shipped-to-customer"
+# starts with a compound word, not a workflow instruction.
+_PREFIX = re.compile(
+    r"^(done|resolved|shipped|decided|cancelled|canceled|rejected|wont_fix|wont fix|won't fix|wontfix|deferred)"
+    r"(?:[ \t]*[:\r\n]|[ \t]+[-–—]|[-–—]\s)",
+    re.IGNORECASE,
+)
+_NEGATIVE = {"task": "cancelled", "bug": "wont_fix", "feature": "rejected"}
+
+
+def note_target(note, ticket_type):
+    """Infer a final status only from unqualified prose, per ticket."""
+    from stompy_ticketing.service import POSITIVE_TERMINALS
+
+    match = _PREFIX.match(note.lstrip()) if note else None
+    if not match:
+        return None
+    word = match[1].lower()
+    if word in POSITIVE_TERMINALS.values():
+        return POSITIVE_TERMINALS[ticket_type]
+    if word == "deferred":
+        return word
+    # Keep a negative word invalid for decisions. Only deferred can defer one.
+    return _NEGATIVE.get(ticket_type, word)
+
+
 def parse_close(*sources):
     """Separate status from prose. Leave type checks to each locked ticket."""
-    from stompy_ticketing.service import _all_status_words, get_all_terminal_statuses
+    from stompy_ticketing.service import _all_status_words
 
     targets, notes = {}, {}
     for source in sources:
@@ -94,9 +120,6 @@ def parse_close(*sources):
             if field == "status" or word in _all_status_words():
                 targets[word] = field
                 continue
-            prefix = re.match(r"^([a-z_]+)[ \t]*(?:[:—–-]|[\r\n])", word)
-            if prefix and prefix[1] in get_all_terminal_statuses():
-                targets.setdefault(prefix[1], field)
             notes[value] = field
     if len(targets) > 1:
         names = ", ".join(targets.values())
