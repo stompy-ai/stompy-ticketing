@@ -1,0 +1,52 @@
+"""One vocabulary for text on ticket actions. Never echo a submitted value."""
+
+CLOSE_FIELDS = ("resolution", "reason", "note")
+PARK_FIELDS = ("status", "reason", "revisit_by")
+TEXT_FIELDS = {
+    "create": ("title", "description", "type", "priority", "assignee", "tags"),
+    "update": ("title", "description", "priority", "assignee", "tags"),
+    "append": ("description",),
+    "claim": ("agent_label",),
+    "claim_next": ("agent_label", "assignee"),
+    "release": ("agent_label",),
+    "close": CLOSE_FIELDS,
+    "batch_close": CLOSE_FIELDS,
+    "move": PARK_FIELDS,
+    "batch_move": PARK_FIELDS,
+    "delete": (),
+    "archive": (),
+    "batch_archive": (),
+    "unarchive": (),
+    "get": ("fields",),
+    "list": ("type", "status", "priority", "assignee", "tags", "grep", "fields"),
+    "list_tags": (),
+    "history": (),
+}
+ALL_TEXT = frozenset().union(*TEXT_FIELDS.values())
+
+
+def present(value):
+    return bool(value.strip()) if isinstance(value, str) else bool(value)
+
+
+def check_text(action, values):
+    if action not in TEXT_FIELDS:
+        return  # The dispatcher owns UNKNOWN_ACTION.
+    allowed = TEXT_FIELDS[action]
+    unused = sorted(k for k in ALL_TEXT.difference(allowed) if present(values.get(k)))
+    if unused:
+        hint = "Use append with description for commentary or close with resolution for a note."
+        if "status" in unused:
+            hint = 'Use action="move" for status changes. ' + hint
+        raise ValueError(f"{action} does not accept {', '.join(unused)}. {hint}")
+
+
+def closing_text(*sources):
+    """Combine legacy query, body and MCP spellings without choosing a winner."""
+    notes = [
+        (key, source[key]) for source in sources for key in CLOSE_FIELDS if present(source.get(key))
+    ]
+    if len({value for _, value in notes}) > 1:
+        names = ", ".join(key for key, _ in notes)
+        raise ValueError(f"Different closing texts in {names}. Pass one resolution.")
+    return notes[0][1] if notes else None

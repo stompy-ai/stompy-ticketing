@@ -228,7 +228,7 @@ PARK_REASON_MAX = 2000
 
 
 def _validate_park_args(
-    target_status: str, reason: Optional[str], revisit_by: Optional[str]
+    target_status: str, reason: Optional[str], revisit_by: Optional[str], *, revising=False
 ) -> None:
     """Refuse a park without a reason, a bad revisit_by, or park-only args
     on a non-park move (a silently dropped argument is the STOMPY-1364
@@ -240,11 +240,11 @@ def _validate_park_args(
                 f"drop them for a move to '{target_status}'"
             )
         return
-    if not isinstance(reason, str) or not reason.strip():
+    if not (revising and reason is None) and (not isinstance(reason, str) or not reason.strip()):
         raise ParkArgumentError(
             "Parking requires a reason: pass reason='why this is not now'"
         )
-    if len(reason) > PARK_REASON_MAX:
+    if reason is not None and len(reason) > PARK_REASON_MAX:
         raise ParkArgumentError(
             f"reason is {len(reason)} chars; max {PARK_REASON_MAX} — put the essay on the ticket"
         )
@@ -1157,11 +1157,12 @@ class TicketService(ArchiveMixin, BoardMixin):
                 )],
                 dry_run=not confirm,
             )
+        date_only = target_status == PARKED and reason is None and revisit_by is not None
         if target_status == PARKED or reason is not None or revisit_by is not None:
             # Fail the whole batch up front rather than N identical per-row
             # refusals after N SELECTs.
             try:
-                _validate_park_args(target_status, reason, revisit_by)
+                _validate_park_args(target_status, reason, revisit_by, revising=date_only)
             except ParkArgumentError as e:
                 return BatchOperationResult(
                     action="batch_move",
@@ -1201,6 +1202,8 @@ class TicketService(ArchiveMixin, BoardMixin):
 
             try:
                 validate_transition(ticket_type, old_status, target_status)
+                if date_only and old_status != PARKED:
+                    _validate_park_args(target_status, reason, revisit_by)
             except InvalidTransitionError as error:
                 results.append(BatchItemResult(
                     ticket_id=tid, success=False, old_status=old_status, error=str(error),

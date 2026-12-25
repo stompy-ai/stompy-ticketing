@@ -13,13 +13,14 @@ The router receives the DB connection via FastAPI dependency injection.
 
 from typing import Annotated, Callable, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from stompy_ticketing.cache_refresh import refresh_ticket_cache
 from stompy_ticketing.refs import TICKET_REF_RE, TicketRefError, coerce_ticket_ref
 from stompy_ticketing.history import GUARDIAN_ACTOR
 from stompy_ticketing.models import (
     BatchCloseRequest,
+    TicketWrite,
     BatchMoveRequest,
     BatchOperationResult,
     BoardView,
@@ -39,7 +40,24 @@ from stompy_ticketing.service import (
     TicketService,
 )
 
-router = APIRouter(prefix="/projects/{name}/tickets", tags=["Tickets"])
+async def ticket_write_query(request: Request):
+    """FastAPI otherwise ignores misspelled locations and takes the last repeated key."""
+    if request.method not in {"POST", "DELETE", "PUT", "PATCH"}:
+        return
+    from stompy_ticketing.ticket_text import ALL_TEXT, CLOSE_FIELDS, present
+
+    closing = request.url.path.rstrip("/").endswith("/close")
+    for key in ALL_TEXT.intersection(request.query_params):
+        values = request.query_params.getlist(key)
+        if closing and key in CLOSE_FIELDS:
+            if len(set(values)) > 1:
+                raise HTTPException(422, detail=f"Pass a single {key} value.")
+        elif any(present(value) for value in values):
+            raise HTTPException(422, detail=f"Unexpected query field {key}. Use the body or append.")
+
+
+router = APIRouter(prefix="/projects/{name}/tickets", tags=["Tickets"],
+                   dependencies=[Depends(ticket_write_query)])
 
 # Service singleton
 _service = TicketService()
@@ -210,7 +228,7 @@ async def search_tickets(
 
 
 @router.post("/archive")
-async def archive_tickets(name: str):
+async def archive_tickets(name: str, body: Optional[TicketWrite] = None):
     """Manually trigger archival of stale closed tickets."""
     _require_db()
     schema = _get_schema(name)
@@ -241,8 +259,8 @@ async def batch_move(name: str, body: BatchMoveRequest):
             conn, schema, body.ticket_ids, body.status,
             confirm=body.confirm,
             changed_by=_actor(),
-            reason=body.reason,
-            revisit_by=body.revisit_by,
+            reason=body.reason or None,
+            revisit_by=body.revisit_by or None,
         )
     if body.confirm:
         _invalidate_ticket_cache(name)
@@ -250,15 +268,20 @@ async def batch_move(name: str, body: BatchMoveRequest):
 
 
 @router.post("/batch/close", response_model=BatchOperationResult)
-async def batch_close(name: str, body: BatchCloseRequest):
+async def batch_close(name: str, body: BatchCloseRequest, resolution: Optional[str] = None,
+                      reason: Optional[str] = None, note: Optional[str] = None):
     """Close multiple tickets in one call.
 
     Two-phase: default is preview (confirm=false), set confirm=true to execute.
     Closes each ticket directly in its terminal status.
     Max 50 tickets per call.
     """
-    if body.resolution is not None and body.note is not None and body.resolution != body.note:
-        raise HTTPException(422, detail="Pass either resolution or note, or the same value for both.")
+    from stompy_ticketing.ticket_text import closing_text
+
+    try:
+        text = closing_text(body.model_dump(), dict(resolution=resolution, reason=reason, note=note))
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
     _require_db()
     schema = _get_schema(name)
     with _get_db_for_project(name, require_write=True) as conn:
@@ -266,7 +289,7 @@ async def batch_close(name: str, body: BatchCloseRequest):
             conn, schema, body.ticket_ids,
             confirm=body.confirm,
             changed_by=_actor(),
-            resolution=body.resolution if body.resolution is not None else body.note,
+            resolution=text,
         )
     if body.confirm:
         _invalidate_ticket_cache(name)
@@ -356,7 +379,7 @@ async def transition_ticket(name: str, ticket_id: RestTicketId, body: TicketTran
         try:
             result = _service.transition_ticket(
                 conn, schema, ticket_id, body.status,
-                reason=body.reason, revisit_by=body.revisit_by,
+                reason=body.reason or None, revisit_by=body.revisit_by or None,
                 changed_by=_actor(),
             )
             if not result:
@@ -404,7 +427,7 @@ async def list_links(name: str, ticket_id: RestTicketId):
 
 
 @router.delete("/{ticket_id}/links/{link_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def remove_link(name: str, ticket_id: RestTicketId, link_id: int):
+async def remove_link(name: str, ticket_id: RestTicketId, link_id: int, body: Optional[TicketWrite] = None):
     """Remove a ticket link."""
     _require_db()
     schema = _get_schema(name)
@@ -421,6 +444,7 @@ async def remove_link(name: str, ticket_id: RestTicketId, link_id: int):
 
 @router.delete("/{ticket_id}")
 def delete_project_ticket(name: str, ticket_id: RestTicketId, confirm: bool = False,
+                          body: Optional[TicketWrite] = None,
                           expected_updated_at: Optional[float] = None):
     """Preview removal, or explicitly confirm and retain an owner/admin audit record."""
     from stompy_ticketing.ticket_audit import AuditRefusal, delete_ticket

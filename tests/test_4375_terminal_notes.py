@@ -222,5 +222,5 @@ def test_batch_move_legacy_note_never_claimed(world):
         "/projects/demo/tickets/batch/move",
         json=dict(ticket_ids=[2], status="confirmed", note=NOTE, confirm=True),
     )
-    assert r.json()["succeeded"] == 1 and not r.json()["results"][0].get("note_kept")
+    assert r.status_code == 422 and "note" in r.text
     assert NOTE not in (snapshot(world)["description"] or "")

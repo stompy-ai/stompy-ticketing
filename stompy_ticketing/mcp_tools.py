@@ -26,6 +26,7 @@ from pydantic import Field, WithJsonSchema
 from stompy_ticketing.arg_types import IdsArg, TagsArg  # STOMPY-3814
 from stompy_ticketing import duplicates
 from stompy_ticketing.move_answer import move_answer
+from stompy_ticketing.ticket_text import check_text, closing_text
 from stompy_ticketing.db_error_answer import caught_error_answer, is_statement_cancel
 from stompy_ticketing.errors import mcp_error, not_found_error, recoverable_error
 from stompy_ticketing.leases import LeaseRefused
@@ -260,7 +261,8 @@ def register_ticketing_tools(
         project: Optional[str] = None,
         grep: Annotated[Optional[str], Field(description="Filter list titles by fnmatch glob (e.g. 'auth*'); max 200 characters.")] = None,
         expected_updated_at: Annotated[Optional[float], Field(description='Update or delete only if updated_at still matches. Stale values return CONFLICT.')] = None,
-        reason: Annotated[Optional[str], Field(description="Required when moving to status='parked'; why work is deferred.")] = None,
+        reason: Annotated[Optional[str], Field(description="Required on entry to parked. On close and batch_close, alias for resolution.")] = None,
+        note: Annotated[Optional[str], Field(description="Alias for resolution on close and batch_close. Send only one closing text.")] = None,
         revisit_by: Annotated[Optional[str], Field(description='parked only: optional review date in YYYY-MM-DD format.')] = None,
         fields: Annotated[Optional[Literal['card', 'full']], Field(description='list defaults to card previews; full includes bodies. get defaults to full; card excludes the body and adds description_chars.')] = None,
         agent_label: Annotated[str, Field(description='Caller-supplied lease label, not account identity; max 80 characters.')] = "",
@@ -305,6 +307,14 @@ def register_ticketing_tools(
         Refusals name the workflow alternatives. To finish a ticket, use close."""
         _prefix_token = None
         try:
+            try:
+                check_text(action, locals())
+                if action in ("close", "batch_close"):
+                    resolution = closing_text(locals())
+            except ValueError as exc:
+                return mcp_error("INVALID_ARGUMENT", str(exc))
+            reason = reason or None
+            revisit_by = revisit_by or None
             list_answer = list_scope_answer(
                 list_tickets_func, action, project=project, projects=projects,
                 per_project_limit=per_project_limit, project_offset=project_offset,
@@ -318,13 +328,6 @@ def register_ticketing_tools(
                 return mcp_error(
                     "INVALID_ARGUMENT",
                     f"grep must be at most {MAX_GREP_LENGTH} characters; shorten the glob.",
-                )
-            if action in ("move", "batch_move") and resolution is not None:
-                return mcp_error(
-                    "INVALID_ARGUMENT",
-                    "Use status without resolution for move or batch_move. "
-                    "Use append with description to record a rationale, or close with "
-                    "a free-text resolution to save a note and use the default terminal status.",
                 )
             # Dual-format ref coercion (design 2026-07-27): a prefixed id
             # resolves its own project and OVERRIDES the project param —
@@ -455,20 +458,8 @@ def register_ticketing_tools(
                 elif action == "update":
                     if not ticket_id:
                         return mcp_error('TICKET_ID_REQUIRED', 'ticket_id is required for update')
-                    if status:
-                        return mcp_error('INVALID_ARGUMENT', f'Status changes require action="move", not "update". Use: ticket(action="move", ticket_id={ticket_id}, status="{status}")')
-                    # STOMPY-2145. Every recognised field absent means there is
-                    # nothing to write — and the caller almost certainly sent
-                    # something we silently dropped. BUG-213: an agent passing
-                    # comment="..." got `status: updated` and lost a full day of
-                    # review notes, because FastMCP discards parameters the
-                    # schema does not declare and the handler could not tell
-                    # that apart from "update with no changes".
-                    #
-                    # Refuse. A write that wrote nothing is never a success
-                    # (STOMPY-1876). Naming the accepted fields is what turns
-                    # this from a wall into a signpost — and `append` is what
-                    # the agents hitting this actually wanted.
+                    # STOMPY-2145. FastMCP may discard undeclared parameters.
+                    # Reject an empty update even after checking the declared fields.
                     if not any(v is not None for v in (title, description, priority, assignee, tags)):
                         return mcp_error('NOTHING_TO_UPDATE', 'update changes nothing: none of title, description, priority, assignee or tags was supplied. Any other parameter is silently discarded before it reaches the server, so a value you passed may have been dropped.', {'hint': 'to add commentary or a report to a ticket use action="append" with description=... (atomic, never clobbers concurrent edits); to change status use action="move"'})
                     tag_list = [t.strip() for t in tags.split(",")] if tags else None

@@ -19,7 +19,7 @@ def _revise_park(cur, schema, ticket_id, metadata, reason, revisit_by, actor):
     from stompy_ticketing.history import record_change
 
     parked = metadata.setdefault("parked", {})
-    fields = {"reason": reason.strip()}
+    fields = {"reason": reason.strip()} if reason is not None else {}
     if revisit_by is not None:
         fields["revisit_by"] = revisit_by
     changes = {k: v for k, v in fields.items() if parked.get(k) != v}
@@ -43,9 +43,9 @@ def same_status_response(service, cur, schema, current, target_status, reason, r
     # Equality alone must not admit unknown legacy status/type strings.
     if current["status"] == target_status and target_status in get_all_statuses(current["type"]):
         if target_status != PARKED or reason is not None or revisit_by is not None:
-            _validate_park_args(target_status, reason, revisit_by)
+            _validate_park_args(target_status, reason, revisit_by, revising=True)
         response = service._row_to_response(current)
-        if target_status == PARKED and reason is not None:
+        if target_status == PARKED and (reason is not None or revisit_by is not None):
             metadata = response.metadata or {}
             if current.get("metadata") and response.metadata is None:
                 metadata["_unparseable_metadata"] = current["metadata"]
