@@ -78,49 +78,72 @@ def check_text(action, values):
 class CloseIntent:
     status: str | None
     note: str | None
+    word: str | None = None
+
+    def for_type(self, ticket_type):
+        """Map outcome words only after the row's type is known."""
+        if self.status:
+            return self.status, self.note
+        target = note_target(self.word or self.note, ticket_type)
+        note = self.note
+        if self.word and self.word != note and self.word.strip().lower() != target:
+            note = self.word if not note else f"{self.word}\n{note}"
+        return target, note
 
 
-# Require whitespace on at least one side of a dash. "Shipped-to-customer"
-# starts with a compound word, not a workflow instruction.
-_PREFIX = re.compile(
-    r"^(done|resolved|shipped|decided|cancelled|canceled|rejected|wont_fix|wont fix|won['’]t fix|wontfix|deferred)"
-    r"(?:[ \t]*[:\r\n]|[ \t]+[-–—]|[-–—]\s)",
-    re.IGNORECASE,
+# The same vocabulary applies to standalone outcomes and sentence prefixes.
+# A dash in "shipped-to-customer" is part of the word.
+_WORD = (
+    r"(?P<positive>done|resolved|fixed|shipped|completed|decided)"
+    r"|(?P<defer>deferred)"
+    r"|(?P<negative>cancelled|canceled|rejected|declined|(?:won['’]?t|will[ _-]+not)[ _-]*fix)"
 )
-_NEGATIVE = {"task": "cancelled", "bug": "wont_fix", "feature": "rejected"}
+_BARE = re.compile(rf"(?:{_WORD})[.!:]*", re.IGNORECASE)
+_PREFIX = re.compile(rf"(?:{_WORD})(?:[ \t]*[:\r\n]|[ \t]+[-–—]|[-–—]\s)", re.IGNORECASE)
+_NEGATIVE = {"task": "cancelled", "bug": "wont_fix", "feature": "rejected", "decision": "decided"}
 
 
 def note_target(note, ticket_type):
-    """Infer a final status only from unqualified prose, per ticket."""
     from stompy_ticketing.service import POSITIVE_TERMINALS
 
-    match = _PREFIX.match(note.lstrip()) if note else None
+    text = (note or "").strip()
+    match = _BARE.fullmatch(text) or _PREFIX.match(text)
     if not match:
         return None
-    word = match[1].lower()
-    if word in POSITIVE_TERMINALS.values():
+    if match["positive"]:
         return POSITIVE_TERMINALS[ticket_type]
-    if word == "deferred":
-        return word
-    # Keep a negative word invalid for decisions. Only deferred can defer one.
-    return _NEGATIVE.get(ticket_type, word)
+    if match["defer"]:
+        return "deferred"
+    return _NEGATIVE[ticket_type]
 
 
 def parse_close(*sources):
     """Separate status from prose. Leave type checks to each locked ticket."""
     from stompy_ticketing.service import _all_status_words
 
-    targets, notes = {}, {}
-    for source in sources:
-        for field in CLOSE_FIELDS:
+    targets, words, notes = {}, {}, {}
+    # An explicit status makes reason/note literal, including the very word
+    # that caused a refusal. This lets a caller follow the correction once.
+    for field in CLOSE_FIELDS:
+        for source in sources:
             value = source.get(field)
             if not present(value):
                 continue
             word = value.strip().lower()
-            if field == "status" or word in _all_status_words():
+            if field == "status":
                 targets[word] = field
-                continue
-            notes[value] = field
+            elif field in {"reason", "note"} and (targets or "resolution" in words.values()):
+                notes[value] = field
+            elif _BARE.fullmatch(word):
+                words[value] = field
+            elif word in _all_status_words():
+                targets[word] = field
+            else:
+                notes[value] = field
+    if len(words) > 1 or (targets and words):
+        for value, field in words.items():
+            targets.setdefault(value.strip().lower(), field)
+        words.clear()
     if len(targets) > 1:
         names = ", ".join(targets.values())
         raise ValueError(
@@ -133,15 +156,15 @@ def parse_close(*sources):
             f"Different closing texts in {names}. Combine them in reason and "
             "use status for the final status."
         )
-    return CloseIntent(next(iter(targets), None), next(iter(notes), None))
+    return CloseIntent(next(iter(targets), None), next(iter(notes), None), next(iter(words), None))
 
 
 def closing_text(*sources):
     """Keep the original single-value service API for unambiguous calls."""
     intent = parse_close(*sources)
-    if any(present(source.get("status")) for source in sources) or (intent.status and intent.note):
+    if intent.status or (intent.word and intent.note):
         return intent
-    return intent.status or intent.note
+    return intent.word or intent.note
 
 
 def move_reason(status, reason, note, revisit_by):

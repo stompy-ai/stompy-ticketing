@@ -48,17 +48,9 @@ from stompy_ticketing.models import (
 
 
 def _resolution_refusal(ticket_type: str, terminals) -> str:
-    """Why a close's `resolution` was refused, WITHOUT the caller's text (STOMPY-2095).
-
-    Since 0.8.35 only a status WORD of the wrong kind is refused: free text is kept
-    as the closing note, so the sentence says so (STOMPY-3684). Quoting the input
-    once put customer prose into the host's error_events rows."""
-    terminals = list(terminals)
-    return (
-        f"status or resolution cannot close a {ticket_type}. Set status to one of {terminals} and use reason for text, "
-        f"or omit status and write a sentence in reason: the ticket then closes as {terminals[0]} and keeps the "
-        "sentence as its closing note."
-    )
+    """Give a literal retry without quoting customer input."""
+    return (f"To close a {ticket_type}, set status to one of {list(terminals)} "
+            "and put the original text in reason as the closing note.")
 
 
 def _all_status_words() -> set:
@@ -853,22 +845,22 @@ class TicketService(ArchiveMixin, BoardMixin):
         Explicit status words take precedence over any prefix in the note.
         A prose prefix is interpreted only once the ticket type is known.
         """
-        from stompy_ticketing.ticket_text import CloseIntent, note_target, parse_close
+        from stompy_ticketing.ticket_text import CloseIntent, parse_close
 
         intent = (resolution if isinstance(resolution, CloseIntent)
                   else parse_close(dict(resolution=resolution)))
-        target = intent.status or note_target(intent.note, ticket_type)
+        target, note = intent.for_type(ticket_type)
         if target and target not in terminals:
             message = _resolution_refusal(ticket_type, terminals)
             if target == "deferred":
                 message += (' To defer instead, use action="move" with status="parked", '
-                            'reason and revisit_by (YYYY-MM-DD).')
+                            'reason and optional revisit_by (YYYY-MM-DD).')
             raise InvalidTransitionError(message, allowed_next=terminals)
-        if intent.note and len(_closing_note_text(intent.note, "x" * 16)) > self.MAX_APPEND_CHARS:
+        if note and len(_closing_note_text(note, "x" * 16)) > self.MAX_APPEND_CHARS:
             raise ClosingNoteTooLong(
                 f"closing note exceeds {self.MAX_APPEND_CHARS} chars; shorten it and retry"
             )
-        return target, intent.note
+        return target, note
 
     def _close_plan(self, current, resolution):
         """One decision for single, preview and confirmed batch close."""
@@ -878,7 +870,8 @@ class TicketService(ArchiveMixin, BoardMixin):
         if status in terminals:
             if target and target != status:
                 raise InvalidTransitionError(
-                    f"Ticket is already {status}. Close cannot change its terminal status.",
+                    f"Ticket is already {status}. Close cannot change its terminal status. "
+                    'Use action="move" with the desired status instead.',
                     allowed_next=[status],
                 )
             return status, note, True
@@ -929,9 +922,9 @@ class TicketService(ArchiveMixin, BoardMixin):
         if terminal and (not note or note_present(cur, schema, ticket_id, final, note)):
             result = self.get_ticket(conn, schema, ticket_id, include_history=False, include_links=False)
             result.unchanged = True
+            result.closed_as = final
             if note:
                 result.note_kept = True
-                result.closed_as = final
                 result.message = "Closing note already present."
             return result
         return apply_close(self, conn, schema, ticket_id, final, changed_by,
@@ -1368,8 +1361,11 @@ class TicketService(ArchiveMixin, BoardMixin):
                         if result.unchanged is True:
                             item.unchanged = True
                             item.message = result.message
-                    elif not terminal:
-                        self.transition_ticket(conn, schema, tid, final_status, changed_by)
+                    elif terminal:
+                        item.closed_as = current_status
+                    else:
+                        moved = self.transition_ticket(conn, schema, tid, final_status, changed_by)
+                        item.closed_as = moved.status
                 except Exception as e:
                     results.append(BatchItemResult(
                         ticket_id=tid, success=False, old_status=current_status, error=str(e),

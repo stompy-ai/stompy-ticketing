@@ -104,19 +104,20 @@ def test_invalid_transition_carries_allowed_next_as_data():
 
 def test_close_refusal_names_terminal_choices_instead_of_repeating_close():
     from stompy_ticketing.service import TicketService
+    from stompy_ticketing.ticket_text import closing_text
 
     try:
-        TicketService()._split_resolution("resolved", "task", ["done", "cancelled"])
+        TicketService()._split_resolution(closing_text(dict(status="resolved")), "task", ["done", "cancelled"])
     except InvalidTransitionError as exc:
         refusal = exc
     service = MagicMock()
     service.close_ticket.side_effect = refusal
     tools, _ = _register(mock_svc=service)
     result = decode(
-        _run(tools["ticket"](action="close", ticket_id=7, resolution="resolved"))
+        _run(tools["ticket"](action="close", ticket_id=7, status="resolved"))
     )
     assert result["allowed_next"] == ["done", "cancelled"]
-    assert "resolution" in result["next"]
+    assert "status" in result["next"] and "reason" in result["next"]
     assert "action=close" not in result["next"]
 
 
