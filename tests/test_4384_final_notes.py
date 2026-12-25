@@ -190,6 +190,7 @@ def test_long_final_move_note_refused_before_transition(world):
         ("bug", "Shipped-to-customer list was wrong", {}, "resolved"),
         ("bug", "wont fix - too costly", {}, "wont_fix"),
         ("task", "Won't fix: too costly", {}, "cancelled"),
+        ("bug", "won’t fix: too costly", {}, "wont_fix"),
         ("decision", "Deferred: not now", {}, "deferred"),
         ("feature", "Rejected— too costly", {}, "rejected"),
         ("bug", "Resolved : not necessary", {"status": "wont_fix"}, "wont_fix"),

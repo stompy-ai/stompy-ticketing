@@ -83,7 +83,7 @@ class CloseIntent:
 # Require whitespace on at least one side of a dash. "Shipped-to-customer"
 # starts with a compound word, not a workflow instruction.
 _PREFIX = re.compile(
-    r"^(done|resolved|shipped|decided|cancelled|canceled|rejected|wont_fix|wont fix|won't fix|wontfix|deferred)"
+    r"^(done|resolved|shipped|decided|cancelled|canceled|rejected|wont_fix|wont fix|won['’]t fix|wontfix|deferred)"
     r"(?:[ \t]*[:\r\n]|[ \t]+[-–—]|[-–—]\s)",
     re.IGNORECASE,
 )
