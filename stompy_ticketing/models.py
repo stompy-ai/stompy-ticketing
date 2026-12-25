@@ -218,6 +218,8 @@ def _unset(v: Any) -> bool:
 
 
 class TicketResponse(BaseModel):
+    # Transient close receipt, never inferred from the request or a later GET.
+    note_kept: Optional[bool] = Field(None, exclude_if=_unset)
     unchanged: Optional[bool] = Field(None, exclude_if=_unset)
     message: Optional[str] = Field(None, exclude_if=_unset)
     id: int
@@ -329,6 +331,7 @@ class BatchItemResult(BaseModel):
     error: Optional[str] = None
     old_status: Optional[str] = None
     new_status: Optional[str] = None
+    would_append_note: Optional[bool] = Field(None, exclude_if=_unset)
     note_kept: Optional[bool] = None  # batch_close: free-text resolution kept (STOMPY-2095)
 
 

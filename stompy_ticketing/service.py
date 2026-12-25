@@ -849,6 +849,20 @@ class TicketService(ArchiveMixin, BoardMixin):
             )
         return None, resolution
 
+    def _close_plan(self, current, resolution):
+        """One decision for single, preview and confirmed batch close."""
+        kind, status = current["type"], current["status"]
+        terminals = get_terminal_statuses(kind)
+        target, note = self._split_resolution(resolution, kind, terminals)
+        if status in terminals:
+            if target and target != status:
+                raise InvalidTransitionError(
+                    f"Ticket is already {status}. Close cannot change its terminal status.",
+                    allowed_next=[status],
+                )
+            return status, note, True
+        return target or POSITIVE_TERMINALS[kind], note, False
+
     @after_ticket_write
     def close_ticket(
         self,
@@ -885,21 +899,18 @@ class TicketService(ArchiveMixin, BoardMixin):
         if not current:
             return None
 
-        ticket_type = current["type"]
-        current_status = current["status"]
+        from stompy_ticketing.ticket_transition import apply_close, note_present
 
-        # Already closed?
-        terminals = get_terminal_statuses(ticket_type)
-        if current_status in terminals:
-            return self.get_ticket(conn, schema, ticket_id, include_history=False, include_links=False)
-
-        target, note = self._split_resolution(resolution, ticket_type, terminals)
-
-        from stompy_ticketing.ticket_transition import apply_close
-
-        final = target or POSITIVE_TERMINALS[ticket_type]
+        final, note, terminal = self._close_plan(current, resolution)
+        if terminal and (not note or note_present(cur, schema, ticket_id, final, note)):
+            result = self.get_ticket(conn, schema, ticket_id, include_history=False, include_links=False)
+            result.unchanged = True
+            if note:
+                result.note_kept = False
+                result.message = "Closing note already present."
+            return result
         return apply_close(self, conn, schema, ticket_id, final, changed_by,
-                           _closing_note_text(note, final) if note else None)
+                           _closing_note_text(note, final) if note else None, terminal=terminal)
 
     def list_tickets(
         self,
@@ -1289,21 +1300,9 @@ class TicketService(ArchiveMixin, BoardMixin):
                 failed += 1
                 continue
 
-            ticket_type = row["type"]
             current_status = row["status"]
-            terminals = get_terminal_statuses(ticket_type)
-
-            # Already closed
-            if current_status in terminals:
-                results.append(BatchItemResult(
-                    ticket_id=tid, success=True,
-                    old_status=current_status, new_status=current_status,
-                ))
-                succeeded += 1
-                continue
-
             try:
-                target, note = self._split_resolution(resolution, ticket_type, terminals)
+                final_status, note, terminal = self._close_plan(row, resolution)
             except (InvalidTransitionError, ValueError) as refused:
                 results.append(BatchItemResult(
                     ticket_id=tid, success=False,
@@ -1313,33 +1312,30 @@ class TicketService(ArchiveMixin, BoardMixin):
                 failed += 1
                 continue
 
-            final_status = target or POSITIVE_TERMINALS[ticket_type]
+            item = BatchItemResult(ticket_id=tid, success=True, old_status=current_status,
+                                   new_status=final_status)
             if confirm:
                 try:
                     if note:
-                        # close_ticket owns the note and transition as one unit,
-                        # including the host's nested batch savepoint.
-                        self.close_ticket(conn, schema, tid, changed_by, resolution)
-                    else:
+                        result = self.close_ticket(conn, schema, tid, changed_by, resolution)
+                        if result is None:
+                            raise RuntimeError("Closing note was not saved")
+                        item.note_kept = result.note_kept
+                    elif not terminal:
                         self.transition_ticket(conn, schema, tid, final_status, changed_by)
-                    results.append(BatchItemResult(
-                        ticket_id=tid, success=True,
-                        old_status=current_status, new_status=final_status,
-                        note_kept=True if note else None,
-                    ))
-                    succeeded += 1
                 except Exception as e:
                     results.append(BatchItemResult(
-                        ticket_id=tid, success=False,
-                        old_status=current_status, error=str(e),
+                        ticket_id=tid, success=False, old_status=current_status, error=str(e),
                     ))
                     failed += 1
-            else:
-                results.append(BatchItemResult(
-                    ticket_id=tid, success=True,
-                    old_status=current_status, new_status=final_status,
-                ))
-                succeeded += 1
+                    continue
+            elif note:
+                from stompy_ticketing.ticket_transition import note_present
+                item.would_append_note = not terminal or not note_present(
+                    cur, schema, tid, final_status, note
+                )
+            results.append(item)
+            succeeded += 1
 
         return BatchOperationResult(
             action="batch_close",

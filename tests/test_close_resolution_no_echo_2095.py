@@ -151,7 +151,7 @@ from tests.test_rest_actor_2380 import CALLER, _ticket, door  # noqa: E402,F401
 
 
 def test_mcp_close_says_the_note_was_kept_and_which_status_it_closed_as():
-    ticket_fn = _register("close_ticket", return_value=_ticket(status="done"))
+    ticket_fn = _register("close_ticket", return_value=_ticket(status="done", note_kept=True))
     answer = _run(ticket_fn(action="close", ticket_id=1, resolution=NOTE, project="test_project"))
     assert "action: closed" in answer
     assert "note_kept: true" in answer and "closed_as: done" in answer
@@ -192,3 +192,20 @@ def test_close_without_a_note_still_returns_the_closed_ticket():
     conn = _conn({"type": "task", "status": "backlog"})
     result = svc.close_ticket(conn, SCHEMA, 1, resolution="cancelled")
     assert result.status == "cancelled"
+
+
+def test_terminal_note_uses_append_and_preserves_a_negative_terminal():
+    svc = _svc("cancelled")
+    conn = _conn({"type": "task", "status": "cancelled"}, None)
+    result = svc.close_ticket(conn, SCHEMA, 1, resolution=NOTE, changed_by="51")
+    svc.transition_ticket.assert_not_called()
+    call = svc.append_description.call_args
+    assert "## Closed as cancelled (" in call.args[3] and call.args[3].endswith(NOTE)
+    assert call.kwargs["changed_by"] == "51"
+    assert result.note_kept is True
+
+
+def test_mcp_does_not_infer_note_receipt_from_resolution():
+    ticket_fn = _register("close_ticket", return_value=_ticket(status="done"))
+    answer = _run(ticket_fn(action="close", ticket_id=1, resolution=NOTE, project="test_project"))
+    assert "note_kept" not in answer and "closed_as" not in answer

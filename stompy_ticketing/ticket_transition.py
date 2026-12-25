@@ -42,16 +42,38 @@ class ClosingTransaction:
         pass
 
 
-def apply_close(service, conn, schema, ticket_id, status, actor, note):
+def note_present(cur, schema, ticket_id, status, note):
+    """Match the exact appended section across UTC days, even after later edits.
+
+    The caller holds the ticket row lock on writes. A preview is advisory.
+    History alone cannot prove retention after a description replacement.
+    """
+    cur.execute(
+        sql.SQL("""
+            SELECT 1 FROM {s}.ticket_history h JOIN {s}.tickets t ON t.id = h.ticket_id
+            WHERE h.ticket_id = %s AND h.field_name = 'description_appended'
+              AND split_part(h.new_value, chr(10), 1) ~ %s
+              AND substr(h.new_value, strpos(h.new_value, chr(10)) + 1) = %s
+              AND strpos(t.description, h.new_value) > 0
+            LIMIT 1
+        """).format(s=sql.Identifier(schema)),
+        (ticket_id, rf"^## Closed as {status} \([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}\)$", note.strip()),
+    )
+    return cur.fetchone() is not None
+
+
+def apply_close(service, conn, schema, ticket_id, status, actor, note, *, terminal):
     if not note:
         return service.transition_ticket(conn, schema, ticket_id, status, actor)
     tx = ClosingTransaction(conn)
     try:
-        service.transition_ticket(tx, schema, ticket_id, status, actor)
+        if not terminal:
+            service.transition_ticket(tx, schema, ticket_id, status, actor)
         result = service.append_description(tx, schema, ticket_id, note, changed_by=actor)
         if result is None:
             raise RuntimeError("Closing note was not saved")
         conn.commit()
+        result.note_kept = True
         return result
     except Exception:
         conn.rollback()

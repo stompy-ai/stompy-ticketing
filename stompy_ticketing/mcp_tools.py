@@ -547,10 +547,11 @@ def register_ticketing_tools(
                     if not result:
                         return not_found_error("Ticket", ticket_id)
                     answer = {"status": "closed", "ticket": _status_change(result)}
-                    if resolution and resolution.strip() and resolution != result.status:
-                        # STOMPY-2095 (a): free text was kept as the closing note.
-                        answer["note_kept"] = True
+                    if result.note_kept is not None:
+                        answer["note_kept"] = result.note_kept
                         answer["closed_as"] = result.status
+                        if result.message:
+                            answer["message"] = result.message
                     return _safe_json(answer)
 
                 elif action == "batch_move":
