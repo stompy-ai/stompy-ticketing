@@ -44,7 +44,7 @@ async def ticket_write_query(request: Request):
     """FastAPI otherwise ignores misspelled locations and takes the last repeated key."""
     if request.method not in {"POST", "DELETE", "PUT", "PATCH"}:
         return
-    from stompy_ticketing.ticket_text import CLOSE_FIELDS, CONTENT_FIELDS, present
+    from stompy_ticketing.ticket_text import CLOSE_FIELDS, CONTENT_FIELDS, field_hint, present
 
     closing = request.url.path.rstrip("/").endswith("/close")
     for key in CONTENT_FIELDS.intersection(request.query_params):
@@ -53,7 +53,9 @@ async def ticket_write_query(request: Request):
             if len(set(values)) > 1:
                 raise HTTPException(422, detail=f"Pass a single {key} value.")
         elif any(present(value) for value in values):
-            raise HTTPException(422, detail=f"Unexpected query field {key}. Use the body or append.")
+            action = request.url.path.rstrip("/").rsplit("/", 1)[-1]
+            hint = field_hint(action, [key])
+            raise HTTPException(422, detail=f"Unexpected query field {key}. {hint}")
 
 
 router = APIRouter(prefix="/projects/{name}/tickets", tags=["Tickets"],

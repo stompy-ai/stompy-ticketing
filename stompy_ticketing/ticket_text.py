@@ -35,15 +35,33 @@ def present(value):
     return bool(value.strip()) if isinstance(value, str) else bool(value)
 
 
+METADATA_FIELDS = frozenset({"assignee", "priority", "tags", "type"})
+
+
+def field_hint(action, unused):
+    hints = []
+    metadata = METADATA_FIELDS.intersection(unused)
+    if "assignee" in metadata and action in {"claim", "release"}:
+        hints.append("A claim always assigns the lease to the calling account.")
+    if metadata:
+        operation = "REST update (PATCH)" if "type" in metadata else "update"
+        hints.append(f"Use {operation} with {', '.join(sorted(metadata))} to edit the ticket.")
+    if "status" in unused:
+        hints.append('Use action="move" for status changes.')
+    if set(unused) - metadata:
+        hints.append(
+            "Use append with description for commentary or close with resolution for a note."
+        )
+    return " ".join(hints)
+
+
 def check_text(action, values):
     if action in TICKET_READ_ACTIONS or action not in TEXT_FIELDS:
         return  # Only writes can discard content. The dispatcher owns unknown actions.
     allowed = TEXT_FIELDS[action]
     unused = sorted(k for k in CONTENT_FIELDS.difference(allowed) if present(values.get(k)))
     if unused:
-        hint = "Use append with description for commentary or close with resolution for a note."
-        if "status" in unused:
-            hint = 'Use action="move" for status changes. ' + hint
+        hint = field_hint(action, unused)
         raise ValueError(f"{action} does not accept {', '.join(unused)}. {hint}")
 
 

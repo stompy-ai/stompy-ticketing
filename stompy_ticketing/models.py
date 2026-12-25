@@ -53,13 +53,19 @@ class TicketWrite(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def ignore_unused_controls_and_empty_text(cls, value):
-        from stompy_ticketing.ticket_text import CONTENT_FIELDS, OPTIONAL_CONTROLS
+        from stompy_ticketing.ticket_text import (
+            CONTENT_FIELDS, METADATA_FIELDS, OPTIONAL_CONTROLS, field_hint,
+        )
 
         if not isinstance(value, dict):
             return value
         unused = value.keys() - cls.model_fields.keys()
         ignored = unused & OPTIONAL_CONTROLS
         ignored.update(k for k in unused & CONTENT_FIELDS if value[k] in (None, ""))
+        extra = unused - ignored
+        if extra & METADATA_FIELDS and extra <= CONTENT_FIELDS:
+            message = f"Unexpected fields: {', '.join(sorted(extra))}. {field_hint(None, extra)}"
+            raise PydanticCustomError("extra_forbidden", message)
         return {k: v for k, v in value.items() if k not in ignored}
 
 

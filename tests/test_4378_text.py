@@ -82,7 +82,13 @@ def test_every_ticket_text_parameter_has_a_consumer():
                 with pytest.raises(ValueError, match=key) as refusal:
                     check_text(action, {key: "private marker"})
                 assert "private marker" not in str(refusal.value)
-                assert "append" in str(refusal.value)
+                message = str(refusal.value)
+                if key in {"assignee", "priority", "tags", "type"}:
+                    assert "update" in message and "Use append" not in message
+                    if action in {"claim", "release"} and key == "assignee":
+                        assert "calling account" in message
+                else:
+                    assert "append" in message
 
 
 def test_mixed_date_only_preview_and_write(world):
@@ -120,3 +126,15 @@ def test_controls_ignored_only_when_unused():
     }
     with pytest.raises(ValidationError, match="note"):
         TicketUpdate(title="Revised", note="Keep this", **extras)
+
+
+@pytest.mark.parametrize("key", ["priority", "tags", "type", "assignee"])
+def test_unused_metadata_names_the_update_field(key):
+    from pydantic import ValidationError
+    from stompy_ticketing.models import BatchCloseRequest
+
+    with pytest.raises(ValidationError) as caught:
+        BatchCloseRequest(ticket_ids=[1], **{key: "private marker"})
+    message = caught.value.errors()[0]["msg"]
+    assert key in message and "update" in message
+    assert "private marker" not in message
