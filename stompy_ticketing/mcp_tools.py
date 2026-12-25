@@ -545,6 +545,8 @@ def register_ticketing_tools(
                     if not result:
                         return not_found_error("Ticket", ticket_id)
                     answer = {"status": "closed", "ticket": _status_change(result)}
+                    if result.closed_as:
+                        answer["closed_as"] = result.closed_as
                     if result.note_kept is not None:
                         answer["note_kept"] = result.note_kept
                         answer["closed_as"] = result.status
@@ -605,7 +607,7 @@ def register_ticketing_tools(
                 ],
             )
         except InvalidTransitionError as e:
-            return mcp_error("INVALID_TRANSITION", str(e), {"error_type": "InvalidTransition", "allowed_next": getattr(e, "allowed_next", []), "next": ("Choose a terminal resolution from allowed_next" if action == "close" else "Choose any listed status for this ticket type, or use close for its default terminal")})
+            return mcp_error("INVALID_TRANSITION", str(e), {"error_type": "InvalidTransition", "allowed_next": getattr(e, "allowed_next", []), "next": (str(e) if action == "close" else "Choose any listed status for this ticket type, or use close for its default terminal")})
         except ValueError as e:
             return mcp_error('INVALID_ARGUMENT', str(e), {'error_type': 'ValueError'})
         except Exception as e:

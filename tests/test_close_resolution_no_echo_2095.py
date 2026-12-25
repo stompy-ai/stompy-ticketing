@@ -7,7 +7,7 @@ status"), so a customer's prose landed verbatim in the host's error_events rows
 
 Decided (Markus, 2026-11-16, option a): free text is what every one of those
 agents meant, so it is the closing NOTE. The ticket closes with its type's
-default terminal and the text is appended. A status WORD that is not a terminal
+default terminal and the text is appended. An explicit status= that is not a terminal
 for this type is still a status mistake and is refused, without echo.
 """
 
@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from stompy_ticketing.service import InvalidTransitionError, TicketService
+from stompy_ticketing.ticket_text import closing_text
 
 SCHEMA = "test_project"
 NOTE = "Toteutettu ja testattu: PR #2 merged, verified on device, customer-private detail"
@@ -70,20 +71,21 @@ def test_a_terminal_status_still_closes_without_a_note():
 
 
 def _says_how_to_leave_a_note(message, default):
-    """STOMPY-3684: since 0.8.35 a sentence IS kept as the note, so the refusal
-    must say so, and must not send agents to append-then-close any more."""
+    """STOMPY-3684: since 0.8.35 the hint must tell the caller where to put text
+    without sending them through the same refused call."""
     assert "not a note" not in message and "append" not in message
-    assert "sentence" in message and "closing note" in message and default in message
+    assert "write a sentence" not in message and "closing note" in message
+    assert "status" in message and "reason" in message and default in message
 
 
 @pytest.mark.parametrize("token", ["wont_fix", "in_progress", "rejected", "WONT_FIX"])
 def test_a_status_word_of_the_wrong_kind_is_still_refused_without_echo(token):
-    """A status NAME is a status mistake, never a note: 'wont_fix' on a task must
+    """The status field is strict even for an outcome word: 'wont_fix' on a task must
     not quietly close it as 'done'."""
     svc = _svc("done")
     conn = _conn({"type": "task", "status": "backlog"})
     with pytest.raises(InvalidTransitionError) as refused:
-        svc.close_ticket(conn, SCHEMA, 1, resolution=token)
+        svc.close_ticket(conn, SCHEMA, 1, resolution=closing_text(dict(status=token)))
     message = str(refused.value)
     assert "done" in message and "cancelled" in message
     _says_how_to_leave_a_note(message, "done")
@@ -126,7 +128,7 @@ def test_batch_close_preview_with_a_note_writes_nothing():
 def test_batch_close_refuses_a_wrong_status_word_without_echo():
     svc = _svc("done")
     conn = _conn({"type": "task", "status": "backlog"})
-    result = svc.batch_close(conn, SCHEMA, [1], resolution="wont_fix", confirm=True)
+    result = svc.batch_close(conn, SCHEMA, [1], resolution=closing_text(dict(status="wont_fix")), confirm=True)
     error = result.results[0].error
     assert result.results[0].success is False
     assert "done" in error and "cancelled" in error

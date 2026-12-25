@@ -102,7 +102,9 @@ def note_present(cur, schema, ticket_id, status, note):
 
 def apply_close(service, conn, schema, ticket_id, status, actor, note, *, terminal):
     if not note:
-        return service.transition_ticket(conn, schema, ticket_id, status, actor)
+        result = service.transition_ticket(conn, schema, ticket_id, status, actor)
+        result.closed_as = result.status
+        return result
     tx = ClosingTransaction(conn)
     try:
         if not terminal:

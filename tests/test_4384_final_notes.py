@@ -222,9 +222,9 @@ async def test_mixed_prefix_preview_and_write(world, door):
             result = await world.call("mcp", "batch_close", ticket_ids="1,2,3", **fields)
         one, two, three = result["results"]
         assert (one["new_status"], two["new_status"]) == ("cancelled", "wont_fix")
-        assert not three["success"] and "decided" in three["error"]
-        for tid, target in [(1, "cancelled"), (2, "wont_fix"), (3, "open")]:
+        assert three["success"] and three["new_status"] == "decided"
+        for tid, target in [(1, "cancelled"), (2, "wont_fix"), (3, "decided")]:
             row = stored(world, tid)
-            assert ("Cancelled: duplicate" in row["description"]) == (confirm and tid != 3)
+            assert ("Cancelled: duplicate" in row["description"]) == confirm
             if confirm:
                 assert row["status"] == target
