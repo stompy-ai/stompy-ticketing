@@ -11,7 +11,33 @@ def read_current(cur, schema, ticket_id):
     return cur.fetchone()
 
 
-def unchanged_response(service, cur, schema, current, target_status, reason, revisit_by):
+def _revise_park(cur, schema, ticket_id, metadata, reason, revisit_by, actor):
+    """Update the locked row without manufacturing a second status transition."""
+    import json
+    import time
+
+    from stompy_ticketing.history import record_change
+
+    parked = metadata.setdefault("parked", {})
+    fields = {"reason": reason.strip()}
+    if revisit_by is not None:
+        fields["revisit_by"] = revisit_by
+    changes = {k: v for k, v in fields.items() if parked.get(k) != v}
+    if not changes:
+        return None
+    now = time.time()
+    for key, value in changes.items():
+        record_change(cur, schema, ticket_id, "parked_" + key, parked.get(key), value, actor, now)
+    parked.update(changes)
+    cur.execute(
+        sql.SQL("UPDATE {}.tickets SET metadata = %s, updated_at = %s WHERE id = %s RETURNING *")
+        .format(sql.Identifier(schema)),
+        (json.dumps(metadata), now, ticket_id),
+    )
+    return cur.fetchone()
+
+
+def same_status_response(service, cur, schema, current, target_status, reason, revisit_by, actor):
     from stompy_ticketing.service import PARKED, _validate_park_args, get_all_statuses
 
     # Equality alone must not admit unknown legacy status/type strings.
@@ -19,6 +45,18 @@ def unchanged_response(service, cur, schema, current, target_status, reason, rev
         if target_status != PARKED or reason is not None or revisit_by is not None:
             _validate_park_args(target_status, reason, revisit_by)
         response = service._row_to_response(current)
+        if target_status == PARKED and reason is not None:
+            metadata = response.metadata or {}
+            if current.get("metadata") and response.metadata is None:
+                metadata["_unparseable_metadata"] = current["metadata"]
+            row = _revise_park(
+                cur, schema, current["id"], metadata, reason, revisit_by, actor
+            )
+            if row:
+                response = service._row_to_response(row)
+                response.unchanged = False
+                response.history = service._fetch_history(cur, schema, current["id"])
+                return response
         response.history = service._fetch_history(cur, schema, current["id"])
         response.unchanged = True
         response.message = f"already {target_status}"

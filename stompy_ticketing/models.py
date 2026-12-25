@@ -128,6 +128,7 @@ class BatchCloseRequest(BaseModel):
     # The closing note, kept on each ticket (STOMPY-2095); a terminal status name
     # targets that status. Once stored as the actor (STOMPY-2380): never an identity.
     note: Optional[str] = None
+    resolution: Optional[str] = None
 
 
 MAX_GREP_LENGTH = 200
@@ -331,6 +332,8 @@ class BatchItemResult(BaseModel):
     error: Optional[str] = None
     old_status: Optional[str] = None
     new_status: Optional[str] = None
+    unchanged: Optional[bool] = Field(None, exclude_if=_unset)
+    message: Optional[str] = Field(None, exclude_if=_unset)
     would_append_note: Optional[bool] = Field(None, exclude_if=_unset)
     note_kept: Optional[bool] = None  # batch_close: free-text resolution kept (STOMPY-2095)
 

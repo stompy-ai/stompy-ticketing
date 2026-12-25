@@ -257,6 +257,8 @@ async def batch_close(name: str, body: BatchCloseRequest):
     Closes each ticket directly in its terminal status.
     Max 50 tickets per call.
     """
+    if body.resolution is not None and body.note is not None and body.resolution != body.note:
+        raise HTTPException(422, detail="Pass either resolution or note, or the same value for both.")
     _require_db()
     schema = _get_schema(name)
     with _get_db_for_project(name, require_write=True) as conn:
@@ -264,7 +266,7 @@ async def batch_close(name: str, body: BatchCloseRequest):
             conn, schema, body.ticket_ids,
             confirm=body.confirm,
             changed_by=_actor(),
-            resolution=body.note,  # kept as the closing note (STOMPY-2095), never the actor
+            resolution=body.resolution if body.resolution is not None else body.note,
         )
     if body.confirm:
         _invalidate_ticket_cache(name)

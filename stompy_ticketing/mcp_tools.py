@@ -550,6 +550,8 @@ def register_ticketing_tools(
                     if result.note_kept is not None:
                         answer["note_kept"] = result.note_kept
                         answer["closed_as"] = result.status
+                        if result.unchanged is True:
+                            answer["unchanged"] = True
                         if result.message:
                             answer["message"] = result.message
                     return _safe_json(answer)

@@ -148,10 +148,10 @@ def test_control_real_move_still_commits_and_maintains(move):
     move.maintenance.assert_called_once_with(move.service, move.conn, "demo")
 
 
-def test_park_retry_does_not_replace_existing_reason_or_revisit_date(move):
-    move.cur.fetchone.return_value = _make_ticket_row(status="parked", metadata='{"parked":{"reason":"original"}}')
-    result = move.service.transition_ticket(move.conn, "demo", 1, "parked", reason="retry", revisit_by="2027-01-01")
-    assert result.unchanged is True and result.metadata == {"parked": {"reason": "original"}}
+def test_identical_park_retry_preserves_existing_reason_and_revisit_date(move):
+    move.cur.fetchone.return_value = _make_ticket_row(status="parked", metadata='{"parked":{"reason":"original","revisit_by":"2027-01-01"}}')
+    result = move.service.transition_ticket(move.conn, "demo", 1, "parked", reason="original", revisit_by="2027-01-01")
+    assert result.unchanged is True and result.metadata == {"parked": {"reason": "original", "revisit_by": "2027-01-01"}}
     move.conn.commit.assert_not_called()
     move.maintenance.assert_not_called()
 

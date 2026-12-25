@@ -773,7 +773,7 @@ class TicketService(ArchiveMixin, BoardMixin):
             InvalidTransitionError: If transition is not allowed.
             ParkArgumentError: Park without a reason / bad revisit_by.
         """
-        from stompy_ticketing.ticket_transition import read_current, unchanged_response
+        from stompy_ticketing.ticket_transition import read_current, same_status_response
 
         cur = conn.cursor()
         try:
@@ -784,9 +784,13 @@ class TicketService(ArchiveMixin, BoardMixin):
             ticket_type = current["type"]
             current_status = current["status"]
 
-            retry = unchanged_response(self, cur, schema, current, target_status, reason, revisit_by)
-            if retry is not None:
-                return retry
+            same = same_status_response(
+                self, cur, schema, current, target_status, reason, revisit_by, changed_by
+            )
+            if same is not None:
+                if same.unchanged is False:
+                    conn.commit()
+                return same
 
             # Validate transition
             validate_transition(ticket_type, current_status, target_status)
@@ -906,7 +910,7 @@ class TicketService(ArchiveMixin, BoardMixin):
             result = self.get_ticket(conn, schema, ticket_id, include_history=False, include_links=False)
             result.unchanged = True
             if note:
-                result.note_kept = False
+                result.note_kept = True
                 result.message = "Closing note already present."
             return result
         return apply_close(self, conn, schema, ticket_id, final, changed_by,
@@ -1206,13 +1210,14 @@ class TicketService(ArchiveMixin, BoardMixin):
 
             if confirm:
                 try:
-                    self.transition_ticket(
+                    moved = self.transition_ticket(
                         conn, schema, tid, target_status, changed_by,
                         reason=reason, revisit_by=revisit_by,
                     )
                     results.append(BatchItemResult(
                         ticket_id=tid, success=True,
                         old_status=old_status, new_status=target_status,
+                        unchanged=moved.unchanged if isinstance(moved, TicketResponse) else None,
                     ))
                     succeeded += 1
                 except Exception as e:
@@ -1321,6 +1326,9 @@ class TicketService(ArchiveMixin, BoardMixin):
                         if result is None:
                             raise RuntimeError("Closing note was not saved")
                         item.note_kept = result.note_kept
+                        if result.unchanged is True:
+                            item.unchanged = True
+                            item.message = result.message
                     elif not terminal:
                         self.transition_ticket(conn, schema, tid, final_status, changed_by)
                 except Exception as e:
@@ -1334,6 +1342,9 @@ class TicketService(ArchiveMixin, BoardMixin):
                 item.would_append_note = not terminal or not note_present(
                     cur, schema, tid, final_status, note
                 )
+                if not item.would_append_note:
+                    item.note_kept = item.unchanged = True
+                    item.message = "Closing note already present."
             results.append(item)
             succeeded += 1
 
