@@ -52,13 +52,15 @@ class TicketWrite(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def ignore_empty_unused_text(cls, value):
-        from stompy_ticketing.ticket_text import ALL_TEXT
+    def ignore_unused_controls_and_empty_text(cls, value):
+        from stompy_ticketing.ticket_text import CONTENT_FIELDS, OPTIONAL_CONTROLS
 
         if not isinstance(value, dict):
             return value
-        return {k: v for k, v in value.items()
-                if k in cls.model_fields or k not in ALL_TEXT or v not in (None, "")}
+        unused = value.keys() - cls.model_fields.keys()
+        ignored = unused & OPTIONAL_CONTROLS
+        ignored.update(k for k in unused & CONTENT_FIELDS if value[k] in (None, ""))
+        return {k: v for k, v in value.items() if k not in ignored}
 
 
 class TicketCreate(TicketWrite):

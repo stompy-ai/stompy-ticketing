@@ -72,10 +72,11 @@ def test_every_ticket_text_parameter_has_a_consumer():
     }
     assert set(props) - controls == ALL_TEXT
     for action, accepted in TEXT_FIELDS.items():
+        check_text(action, dict(agent_label="astra", fields="card", grep="any*"))
         for key in ALL_TEXT:
             check_text(action, {key: None})
             check_text(action, {key: ""})
-            if key not in accepted:
+            if key not in accepted and key not in {"agent_label", "fields", "grep"}:
                 with pytest.raises(ValueError, match=key) as refusal:
                     check_text(action, {key: "private marker"})
                 assert "private marker" not in str(refusal.value)
@@ -105,3 +106,15 @@ def test_mixed_date_only_preview_and_write(world):
         assert (
             "2031-02-01" in world.query("SELECT metadata FROM tickets WHERE id=2")[0]["metadata"]
         ) == confirm
+
+
+def test_controls_ignored_only_when_unused():
+    from stompy_ticketing.models import TicketUpdate
+    from pydantic import ValidationError
+
+    extras = dict(agent_label="astra", fields="card", grep="any*")
+    assert TicketUpdate(title="Revised", **extras).model_dump(exclude_unset=True) == {
+        "title": "Revised"
+    }
+    with pytest.raises(ValidationError, match="note"):
+        TicketUpdate(title="Revised", note="Keep this", **extras)

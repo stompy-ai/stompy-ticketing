@@ -22,7 +22,11 @@ TEXT_FIELDS = {
     "list_tags": (),
     "history": (),
 }
+# Agents often include these controls on every request. Only their consumers
+# (leases, read projections and list filtering) should interpret them.
+OPTIONAL_CONTROLS = frozenset({"agent_label", "fields", "grep"})
 ALL_TEXT = frozenset().union(*TEXT_FIELDS.values())
+CONTENT_FIELDS = ALL_TEXT - OPTIONAL_CONTROLS
 
 
 def present(value):
@@ -33,7 +37,7 @@ def check_text(action, values):
     if action not in TEXT_FIELDS:
         return  # The dispatcher owns UNKNOWN_ACTION.
     allowed = TEXT_FIELDS[action]
-    unused = sorted(k for k in ALL_TEXT.difference(allowed) if present(values.get(k)))
+    unused = sorted(k for k in CONTENT_FIELDS.difference(allowed) if present(values.get(k)))
     if unused:
         hint = "Use append with description for commentary or close with resolution for a note."
         if "status" in unused:

@@ -44,10 +44,10 @@ async def ticket_write_query(request: Request):
     """FastAPI otherwise ignores misspelled locations and takes the last repeated key."""
     if request.method not in {"POST", "DELETE", "PUT", "PATCH"}:
         return
-    from stompy_ticketing.ticket_text import ALL_TEXT, CLOSE_FIELDS, present
+    from stompy_ticketing.ticket_text import CLOSE_FIELDS, CONTENT_FIELDS, present
 
     closing = request.url.path.rstrip("/").endswith("/close")
-    for key in ALL_TEXT.intersection(request.query_params):
+    for key in CONTENT_FIELDS.intersection(request.query_params):
         values = request.query_params.getlist(key)
         if closing and key in CLOSE_FIELDS:
             if len(set(values)) > 1:
