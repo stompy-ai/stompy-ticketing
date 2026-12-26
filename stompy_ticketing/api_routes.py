@@ -41,6 +41,17 @@ from stompy_ticketing.service import (
 )
 
 async def ticket_write_query(request: Request):
+    from stompy_ticketing.ticket_text import REST_WRITE
+
+    token = REST_WRITE.set(True)
+    try:
+        _check_write_query(request)
+        yield
+    finally:
+        REST_WRITE.reset(token)
+
+
+def _check_write_query(request: Request):
     """FastAPI otherwise ignores misspelled locations and takes the last repeated key."""
     if request.method not in {"POST", "DELETE", "PUT", "PATCH"}:
         return

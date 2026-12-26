@@ -22,6 +22,7 @@ from stompy_ticketing.stale_archive import run_if_due, sweep_if_due
 from stompy_ticketing.read_queries import active_tickets
 from stompy_ticketing.write_maintenance import after_ticket_write
 
+from stompy_ticketing.ticket_text import REST_COMMENT, REST_PARK, REST_TICKET, REST_WRITE
 from stompy_ticketing.models import (
     BatchItemResult,
     BatchOperationResult,
@@ -49,6 +50,8 @@ from stompy_ticketing.models import (
 
 def _resolution_refusal(ticket_type: str, terminals) -> str:
     """Give a literal retry without quoting customer input."""
+    if REST_WRITE.get():
+        return f"POST {REST_TICKET}/close with status from {list(terminals)} and the original text in reason."
     return (f"To close a {ticket_type}, set status to one of {list(terminals)} "
             "and put the original text in reason as the closing note.")
 
@@ -233,11 +236,13 @@ def _validate_park_args(
         if reason is not None or revisit_by is not None:
             raise ParkArgumentError(
                 "reason/revisit_by only apply to status='parked'; "
-                'remove both for this move. For commentary use action="append" with description.'
+                "remove both for this move. "
+                + (REST_COMMENT if REST_WRITE.get() else 'For commentary use action="append" with description.')
             )
         return
     if not (revising and reason is None) and (not isinstance(reason, str) or not reason.strip()):
         raise ParkArgumentError(
+            "Parking requires a reason. " + REST_PARK if REST_WRITE.get() else
             "Parking requires a reason: pass reason='why this is not now'"
         )
     if reason is not None and len(reason) > PARK_REASON_MAX:
@@ -853,7 +858,7 @@ class TicketService(ArchiveMixin, BoardMixin):
         if target and target not in terminals:
             message = _resolution_refusal(ticket_type, terminals)
             if target == "deferred":
-                message += (' To defer instead, use action="move" with status="parked", '
+                message += " " + REST_PARK if REST_WRITE.get() else (' To defer instead, use action="move" with status="parked", '
                             'reason and optional revisit_by (YYYY-MM-DD).')
             raise InvalidTransitionError(message, allowed_next=terminals)
         if note and len(_closing_note_text(note, "x" * 16)) > self.MAX_APPEND_CHARS:
@@ -871,7 +876,8 @@ class TicketService(ArchiveMixin, BoardMixin):
             if target and target != status:
                 raise InvalidTransitionError(
                     f"Ticket is already {status}. Close cannot change its terminal status. "
-                    'Use action="move" with the desired status instead.',
+                    + (f"POST {REST_TICKET}/move with the desired status instead." if REST_WRITE.get()
+                       else 'Use action="move" with the desired status instead.'),
                     allowed_next=[status],
                 )
             return status, note, True
