@@ -86,3 +86,33 @@ async def test_rest_batch_hints_and_mcp_stay_separate(world):
         assert r.status_code == 422 and "PATCH " in r.text and "action=" not in r.text
         mcp = await world.call("mcp", "move", tid=2, status="confirmed", reason="No")
         assert 'action="append"' in mcp["message"]
+
+
+@pytest.mark.parametrize("word", ["Duplicate", "Cancelled", "Canceled", "Rejected", "Declined"])
+@pytest.mark.parametrize("link", ["of", "by", "door", "van"])
+def test_negative_prepositions(word, link):
+    text = f"{word} {link} P65-3"
+    for kind, expected in [
+        ("bug", "wont_fix"),
+        ("feature", "rejected"),
+        ("task", "cancelled"),
+        ("decision", "decided"),
+    ]:
+        assert TicketService()._split_resolution(text, kind, get_terminal_statuses(kind)) == (
+            expected,
+            text,
+        )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Cancelled the order at Van Eck",
+        "Duplicate of",
+        "Rejected bypass",
+        "Cancelled by   ",
+        "Not a bug of software",
+    ],
+)
+def test_preposition_controls(text):
+    assert TicketService()._split_resolution(text, "task", ["done", "cancelled"]) == (None, text)
