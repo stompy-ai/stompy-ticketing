@@ -136,6 +136,10 @@ _PREFIX = re.compile(
     rf"(?:{_WORD})[*_]*(?:[ \t]*[:.,\r\n]|[ \t]+[-–—]|[-–—]\s|[ \t]+(?:because|since|as)\b)",
     re.IGNORECASE,
 )
+_EXPLAINED = re.compile(
+    r"(?:duplicate|cancelled|canceled|rejected|declined)[*_]*\s+(?:of|by|door|van)\s+\S",
+    re.IGNORECASE,
+)
 _NEGATIVE = {"task": "cancelled", "bug": "wont_fix", "feature": "rejected", "decision": "decided"}
 
 
@@ -143,6 +147,8 @@ def note_target(note, ticket_type):
     from stompy_ticketing.service import POSITIVE_TERMINALS
 
     text = (note or "").strip().lstrip("#*_ \t").rstrip("*_")
+    if _EXPLAINED.match(text):
+        return _NEGATIVE[ticket_type]
     match = _BARE.fullmatch(text) or _PREFIX.match(text)
     if not match:
         return None
