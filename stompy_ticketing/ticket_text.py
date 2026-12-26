@@ -1,6 +1,7 @@
 """One vocabulary for text on ticket actions. Never echo a submitted value."""
 
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from stompy_ticketing.tool_actions import TICKET_READ_ACTIONS
@@ -41,11 +42,42 @@ def present(value):
 METADATA_FIELDS = frozenset({"assignee", "priority", "tags", "type", "title"})
 
 
+# The host and plugin both mount ticket_write_query on ticket writes.
+# Its request scope covers validation and service errors, including batch items.
+REST_WRITE = ContextVar("ticket_rest_write", default=False)
+REST_TICKET = "/projects/{p}/tickets/{id}"
+REST_COMMENT = (
+    f"For commentary, PATCH {REST_TICKET} with description set to the stored description "
+    f"plus your new text. For a closing note, POST {REST_TICKET}/close with reason."
+)
+REST_PARK = (
+    f'POST {REST_TICKET}/move with status="parked", reason and optional revisit_by (YYYY-MM-DD).'
+)
+
+
+def rest_hint(hints, metadata, unused):
+    if metadata:
+        hints.append(
+            f'PATCH {REST_TICKET} with {", ".join(sorted(metadata))} to update the ticket.'
+        )
+    if "status" in unused:
+        hints.append(f"POST {REST_TICKET}/move with status on an existing ticket.")
+    if "revisit_by" in unused:
+        hints.append(REST_PARK)
+    if "resolution" in unused:
+        hints.append(f"POST {REST_TICKET}/close with status for the final status.")
+    if set(unused) - metadata - {"status", "revisit_by"}:
+        hints.append(REST_COMMENT)
+    return " ".join(hints)
+
+
 def field_hint(action, unused):
     hints = []
     metadata = METADATA_FIELDS.intersection(unused)
     if "assignee" in metadata and action in {"claim", "release"}:
         hints.append("A claim always assigns the lease to the calling account.")
+    if REST_WRITE.get():
+        return rest_hint(hints, metadata, unused)
     if metadata:
         hints.append(f'Use action="update" with {", ".join(sorted(metadata))} to edit the ticket.')
     if "status" in unused:
@@ -96,17 +128,21 @@ class CloseIntent:
 _WORD = (
     r"(?P<positive>done|resolved|fixed|shipped|completed|decided)"
     r"|(?P<defer>deferred)"
-    r"|(?P<negative>cancelled|canceled|rejected|declined|(?:won['’]?t|will[ _-]+not)[ _-]*fix)"
+    r"|(?P<negative>cancelled|canceled|rejected|declined|duplicate|not a bug|"
+    r"(?:won['’]?t|will[ _-]+not)[ _-]*(?:fix|do))"
 )
 _BARE = re.compile(rf"(?:{_WORD})[.!:]*", re.IGNORECASE)
-_PREFIX = re.compile(rf"(?:{_WORD})(?:[ \t]*[:\r\n]|[ \t]+[-–—]|[-–—]\s)", re.IGNORECASE)
+_PREFIX = re.compile(
+    rf"(?:{_WORD})[*_]*(?:[ \t]*[:.,\r\n]|[ \t]+[-–—]|[-–—]\s|[ \t]+(?:because|since|as)\b)",
+    re.IGNORECASE,
+)
 _NEGATIVE = {"task": "cancelled", "bug": "wont_fix", "feature": "rejected", "decision": "decided"}
 
 
 def note_target(note, ticket_type):
     from stompy_ticketing.service import POSITIVE_TERMINALS
 
-    text = (note or "").strip()
+    text = (note or "").strip().lstrip("#*_ \t").rstrip("*_")
     match = _BARE.fullmatch(text) or _PREFIX.match(text)
     if not match:
         return None
@@ -178,6 +214,9 @@ def move_reason(status, reason, note, revisit_by):
         if present(reason) or present(note):
             return parse_close(dict(status=status, reason=reason, note=note)).note or reason or note
     elif present(note):
+        if REST_WRITE.get():
+            hint = REST_PARK if status == "parked" else REST_COMMENT
+            raise ValueError(f"Remove note from this move. {hint}")
         if status == "parked":
             raise ValueError("Use reason instead of note when moving to parked.")
         raise ValueError(
